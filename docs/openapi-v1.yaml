@@ -1,0 +1,871 @@
+openapi: 3.0.3
+info:
+  title: IPL Merchandise Store API
+  version: 1.0.0
+  description: >-
+    This contract documents the versioned /api/v1 API. Existing /api routes remain
+    compatibility aliases. GET /api/orders intentionally returns an OrderResponse
+    array for both application/json and text/json; when paging filters are supplied,
+    the next cursor is returned in X-Next-Continuation-Token. GET /api/v1/orders
+    returns items plus continuationToken. Legacy checkout clients may continue
+    sending the idempotency key in the body; v1 requires the Idempotency-Key header.
+    If both keys are sent on v1, they must match exactly. Legacy checkout requires a key in either the header or body.
+    Cart mutations require Idempotency-Key on both route versions. Legacy cart
+    mutations retain optional If-Match for compatibility; v1 requires conditional
+    cart preconditions. Added response fields are additive. JSON ETag fields are lowercase etag values;
+    HTTP ETag/If-Match headers use quoted entity-tags. In Development this exact
+    contract is served from /openapi/v1.yaml; use it for clients rather than the
+    supplementary framework-generated JSON document.
+servers:
+  - url: https://localhost:7163
+security:
+  - bearerAuth: []
+paths:
+  /api/v1/products:
+    get:
+      operationId: listProductsV1
+      summary: Search the cross-franchise catalogue
+      security: []
+      parameters:
+        - { name: franchiseId, in: query, schema: { type: string } }
+        - { name: activeOnly, in: query, schema: { type: boolean, default: false } }
+        - { name: productType, in: query, description: "Case-insensitive product type filter; combines with franchiseId, activeOnly and search.", schema: { type: string, enum: [Jersey, Cap, Flag, Signed Photograph, Other] } }
+        - { name: search, in: query, description: "Case-insensitive partial product-name search; all supplied filters are combined.", schema: { type: string, maxLength: 100 } }
+        - { name: pageSize, in: query, description: Defaults to 20; hard maximum is 100., schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+        - { name: continuationToken, in: query, description: "Opaque Cosmos cursor. Reuse unchanged with the same franchiseId, activeOnly, productType, search, pageSize and stable sort; a token used with changed query options is invalid and returns 400.", schema: { type: string, maxLength: 8192 } }
+      responses:
+        '200':
+          description: A stable name/ID-ordered page. Variant availability fields are additive to legacy product responses.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProductListingResponse' }
+        '400': { $ref: '#/components/responses/Problem' }
+    post:
+      operationId: createProductV1
+      summary: Create a merchandise product
+      description: Requires Admin role. Product types are limited to Jersey, Cap, Flag, Signed Photograph, and Other; prices are INR with no more than two fractional digits.
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateProductRequest' }
+      responses:
+        '201': { description: Product created, content: { application/json: { schema: { $ref: '#/components/schemas/ProductResponse' } } } }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /api/v1/products/{franchiseId}/{productId}/price:
+    put:
+      operationId: updateProductPriceV1
+      summary: Update product price and create immutable audit record
+      description: Requires Admin role. changedBy is derived from the authenticated identity; it is not accepted from the request.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: franchiseId, in: path, required: true, schema: { type: string } }
+        - { name: productId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: If-Match, in: header, required: true, description: Required product ETag from the catalogue response. Missing header returns 400; a stale ETag returns 412 without changing the product., schema: { type: string, minLength: 1 } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UpdateProductPriceRequest' }
+      responses:
+        '200': { description: Updated product; the response body etag is unquoted and the HTTP ETag header is quoted., headers: { ETag: { description: New strong entity-tag., schema: { type: string } } }, content: { application/json: { schema: { $ref: '#/components/schemas/ProductResponse' } } } }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '412': { $ref: '#/components/responses/Problem' }
+  /api/v1/cart:
+    get:
+      operationId: getCartV1
+      summary: Get the authenticated customer's cart with current catalogue and stock state
+      security: [{ bearerAuth: [] }]
+      description: Returns a lowercase JSON etag property and a quoted HTTP ETag header. Use the strong ETag for cart mutations.
+      responses:
+        '200': { description: "Cart and live availability; snapshots do not reserve stock. If the JSON etag is null, no HTTP ETag header is returned and a conditional mutation cannot be made safely.", headers: { ETag: { description: Quoted strong entity-tag matching the lowercase JSON etag property; omitted when etag is null., schema: { type: string } } }, content: { application/json: { schema: { $ref: '#/components/schemas/CartResponse' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/Problem' }
+    delete:
+      operationId: clearCartV1
+      summary: Clear the authenticated customer's cart
+      security: [{ bearerAuth: [] }]
+      description: "Requires Idempotency-Key. Legacy cart clear accepts an omitted If-Match for compatibility; v1 requires a strong If-Match ETag. A completed retry returns HTTP 200 with the same success message and the current ETag, which may differ from the original response; different payload reuse returns 409."
+      parameters:
+        - { $ref: '#/components/parameters/IdempotencyKey' }
+        - { $ref: '#/components/parameters/CartIfMatch' }
+      responses:
+        '200': { description: "Cart cleared. The body etag and HTTP ETag header contain the current validator when available; the header is omitted when body etag is null.", headers: { ETag: { description: Quoted strong entity-tag; omitted when body etag is null., schema: { type: string } } }, content: { application/json: { schema: { $ref: '#/components/schemas/CartMutationResponse' } } } }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '412': { $ref: '#/components/responses/Problem' }
+  /api/v1/inventory/adjustments:
+    post:
+      operationId: adjustInventoryV1
+      summary: Adjust physical stock for a product variant
+      description: Requires Admin role. The inventory audit actor is derived from the authenticated user's validated identity claim; the request cannot supply changedBy. If-Match is required and must contain the current inventory ETag; stale values return 412 without changing stock. This endpoint adjusts existing inventory only.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: If-Match, in: header, required: true, description: "Current ETag from an InventoryResponse; send it as a quoted HTTP entity-tag.", schema: { type: string, minLength: 1 } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AdjustInventoryStockRequest' }
+      responses:
+        '200': { description: "Inventory adjustment recorded; response body etag is unquoted. If it is null, no HTTP ETag is returned and the item cannot be conditionally adjusted until a validator is available.", headers: { ETag: { description: New strong entity-tag; omitted when body etag is null., schema: { type: string } } }, content: { application/json: { schema: { $ref: '#/components/schemas/InventoryResponse' } } } }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '412': { $ref: '#/components/responses/Problem' }
+  /api/v1/cart/items:
+    post:
+      operationId: addCartItemV1
+      summary: Add a variant to the authenticated customer's cart
+      security: [{ bearerAuth: [] }]
+      description: "Requires a unique Idempotency-Key on legacy and v1 routes. Legacy add accepts an omitted If-Match for compatibility. For an existing v1 cart send If-Match with its current strong ETag; for the first add to a missing v1 cart send If-None-Match: *. Supply exactly one v1 precondition. After a client timeout, retry with the same key and payload. A completed replay returns HTTP 200 with the same success message; its ETag is the current cart ETag and may differ from the original response. Key reuse with a different payload returns 409. Cart mutation keys are retained in the cart record; do not reuse them."
+      parameters:
+        - { $ref: '#/components/parameters/IdempotencyKey' }
+        - { name: If-Match, in: header, required: false, description: Required when the cart already exists; current strong quoted cart ETag., schema: { type: string, minLength: 1 } }
+        - { name: If-None-Match, in: header, required: false, description: Required as * when creating a cart that does not exist; mutually exclusive with If-Match., schema: { type: string, enum: ['*'] } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [franchiseId, productId, variantId, quantity]
+              properties:
+                franchiseId: { type: string }
+                productId: { type: string, format: uuid }
+                variantId: { type: string, format: uuid }
+                quantity: { type: integer, minimum: 1, maximum: 10 }
+      responses:
+        '200': { description: "Cart mutation completed. A completed retry with the same key and payload returns HTTP 200 with the same success message; the ETag is the current validator and may differ from the original response. Reusing the key with a different payload returns 409.", headers: { ETag: { description: Quoted strong entity-tag; omitted when body etag is null., schema: { type: string } } }, content: { application/json: { schema: { $ref: '#/components/schemas/CartMutationResponse' } } } }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '412': { $ref: '#/components/responses/Problem' }
+  /api/v1/cart/items/{variantId}:
+    put:
+      operationId: updateCartItemV1
+      summary: Update a cart line quantity
+      security: [{ bearerAuth: [] }]
+      description: "Requires Idempotency-Key on legacy and v1 routes. Legacy update accepts an omitted If-Match for compatibility; v1 requires the current strong cart ETag in If-Match. Missing v1 If-Match returns 400 and a stale ETag returns 412. After a client timeout, retry with the same key and payload. A completed replay returns HTTP 200 with the same success message; its ETag is the current cart ETag and may differ from the original response. Different payload reuse returns 409. Keys remain stored with the cart; do not reuse them."
+      parameters:
+        - { name: variantId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { $ref: '#/components/parameters/IdempotencyKey' }
+        - { $ref: '#/components/parameters/CartIfMatch' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [quantity]
+              properties: { quantity: { type: integer, minimum: 1, maximum: 10 } }
+      responses:
+        '200': { description: "Cart mutation completed. A completed retry with the same key and payload returns HTTP 200 with the same success message; the ETag is the current validator and may differ from the original response. Reusing the key with a different payload returns 409.", headers: { ETag: { description: Quoted strong entity-tag; omitted when body etag is null., schema: { type: string } } }, content: { application/json: { schema: { $ref: '#/components/schemas/CartMutationResponse' } } } }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '412': { $ref: '#/components/responses/Problem' }
+    delete:
+      operationId: removeCartItemV1
+      summary: Remove a cart line
+      security: [{ bearerAuth: [] }]
+      description: "Requires Idempotency-Key on legacy and v1 routes. Legacy delete accepts an omitted If-Match for compatibility; v1 requires the current strong cart ETag in If-Match. Missing v1 If-Match returns 400 and a stale ETag returns 412. After a client timeout, retry with the same key and payload. A completed replay returns HTTP 200 with the same success message; its ETag is the current cart ETag and may differ from the original response. Key reuse with another payload returns 409. Keys remain stored with the cart; do not reuse them."
+      parameters:
+        - { name: variantId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { $ref: '#/components/parameters/IdempotencyKey' }
+        - { $ref: '#/components/parameters/CartIfMatch' }
+      responses:
+        '200': { description: "Cart mutation completed. A completed retry with the same key and payload returns HTTP 200 with the same success message; the ETag is the current validator and may differ from the original response. Reusing the key with a different payload returns 409.", headers: { ETag: { description: Quoted strong entity-tag; omitted when body etag is null., schema: { type: string } } }, content: { application/json: { schema: { $ref: '#/components/schemas/CartMutationResponse' } } } }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '412': { $ref: '#/components/responses/Problem' }
+  /api/v1/orders/checkout:
+    post:
+      operationId: checkoutV1
+      summary: Place an all-or-nothing COD order
+      security: [{ bearerAuth: [] }]
+      description: >-
+        The server recalculates price and stock and never trusts client prices.
+        acceptedSubtotal may be omitted or null when current prices match the cart's saved
+        price snapshots. If any current product price makes the calculated subtotal differ
+        from the saved cart subtotal, acceptedSubtotal must be non-null and exactly equal
+        the server-calculated current subtotal as explicit customer acknowledgement.
+        Missing acknowledgement when required, or any supplied amount that differs from
+        the current subtotal, returns 409 Problem Details and creates no order. The server
+        recalculates prices and stock; it never trusts client-submitted prices.
+        A network/client timeout does not cancel checkout: retry with the same
+        Idempotency-Key and exact request payload. A completed retry returns the original
+        order; a concurrent Processing request or different payload returns 409, so the
+        client should retry a Processing conflict later with the same key. Idempotency
+        records have a seven-day expiry timestamp, but automatic TTL cleanup is not
+        configured; keys must never be intentionally reused. On v1 the header is the
+        required key source; an optional body key must match exactly or returns 400.
+        Legacy /api/orders/checkout continues to accept the body key when the header is
+        absent. The server creates order ID and order number.
+      parameters:
+        - { name: Idempotency-Key, in: header, required: true, description: "Required for every checkout. If body idempotencyKey is also supplied, it must exactly match this header or the request returns 400.", schema: { type: string, minLength: 1, maxLength: 128 } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [addressId]
+              properties:
+                addressId: { type: string, format: uuid }
+                idempotencyKey: { type: string, maxLength: 128, description: Optional when header is supplied; if both are supplied they must match exactly or the request returns 400. }
+                acceptedSubtotal: { type: number, format: decimal, nullable: true, minimum: 0, multipleOf: 0.01, description: "Optional/null when current prices match saved cart snapshots. Required and non-null when the server-calculated current subtotal differs from the saved subtotal; must exactly equal the current server subtotal or checkout returns 409. INR with at most two fractional digits. Null is treated as omitted." }
+      responses:
+        '201': { description: "Confirmed COD order, payment remains pending", content: { application/json: { schema: { $ref: '#/components/schemas/OrderResponse' } } } }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /api/v1/orders/{orderId}:
+    get:
+      operationId: getMyOrderV1
+      summary: Get an order owned by the authenticated customer
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: orderId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Owned order, content: { application/json: { schema: { $ref: '#/components/schemas/OrderResponse' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/Problem' }
+  /api/v1/orders/{orderId}/cancel:
+    post:
+      operationId: cancelMyOrderV1
+      summary: Cancel an eligible owned order
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: orderId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { $ref: '#/components/responses/Message' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /api/orders:
+    get:
+      operationId: listMyOrdersLegacy
+      summary: List the authenticated customer's orders (legacy compatibility route)
+      description: Returns a stable newest-first JSON array for backward compatibility. When paging filters are supplied, continue with the opaque cursor returned in X-Next-Continuation-Token. The same array schema is used for application/json and text/json.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: pageSize, in: query, description: Defaults to 20; hard maximum is 100., schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+        - { name: continuationToken, in: query, description: "Opaque Cosmos cursor. Reuse unchanged with pageSize, fromUtc, and toUtc; invalid or mismatched tokens return 400.", schema: { type: string, maxLength: 8192 } }
+        - { name: fromUtc, in: query, description: Inclusive UTC RFC 3339 timestamp ending in Z; must not be later than toUtc., schema: { type: string, format: date-time, pattern: 'Z$' } }
+        - { name: toUtc, in: query, description: Inclusive UTC RFC 3339 timestamp ending in Z; must not be earlier than fromUtc., schema: { type: string, format: date-time, pattern: 'Z$' } }
+      responses:
+        '200':
+          description: Legacy order array. The continuation header is present only when another page is available.
+          headers:
+            X-Next-Continuation-Token:
+              description: Opaque cursor for the next order page; omitted when there are no more results. Send it unchanged with the same pageSize, fromUtc, and toUtc filters.
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: '#/components/schemas/OrderResponse' } }
+            text/json:
+              schema: { type: array, items: { $ref: '#/components/schemas/OrderResponse' } }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/Problem' }
+  /api/v1/orders:
+    get:
+      operationId: listMyOrdersV1
+      summary: List authenticated customer's orders
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: pageSize, in: query, description: Defaults to 20; hard maximum is 100., schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+        - { name: continuationToken, in: query, description: "Opaque Cosmos cursor. Reuse unchanged with the same pageSize, fromUtc, toUtc and newest-first sort; invalid or mismatched tokens return 400.", schema: { type: string, maxLength: 8192 } }
+        - { name: fromUtc, in: query, description: Inclusive UTC RFC 3339 timestamp ending in Z; must not be later than toUtc. Other offsets/non-UTC timestamps return 400., schema: { type: string, format: date-time, pattern: 'Z$' } }
+        - { name: toUtc, in: query, description: Inclusive UTC RFC 3339 timestamp ending in Z; must not be earlier than fromUtc. Other offsets/non-UTC timestamps return 400., schema: { type: string, format: date-time, pattern: 'Z$' } }
+      responses:
+        '200':
+          description: Stable newest-first page of orders belonging to the authenticated customer.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OrderListingResponse' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/Problem' }
+
+  /api/v1/auth/register:
+    post:
+      operationId: registerCustomerV1
+      summary: Register a customer account
+      security: []
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/RegisterRequest' } } } }
+      responses:
+        '201': { description: Customer registered, content: { application/json: { schema: { $ref: '#/components/schemas/AuthResponse' } } } }
+        '400': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /api/v1/auth/login:
+    post:
+      operationId: loginV1
+      summary: Authenticate and obtain a bearer token
+      security: []
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/LoginRequest' } } } }
+      responses:
+        '200': { description: Authenticated user and JWT, content: { application/json: { schema: { $ref: '#/components/schemas/AuthResponse' } } } }
+        '401': { $ref: '#/components/responses/Problem' }
+  /api/v1/franchises:
+    get:
+      operationId: listFranchisesV1
+      summary: List franchises
+      security: []
+      parameters: [{ name: activeOnly, in: query, description: "When true, returns only active franchises; defaults to false.", schema: { type: boolean, default: false } }]
+      responses:
+        '200': { description: Franchise list, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/FranchiseResponse' } } } } }
+        '400': { $ref: '#/components/responses/Problem' }
+    post:
+      operationId: createFranchiseV1
+      summary: Create a franchise (Admin role)
+      security: [{ bearerAuth: [] }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/CreateFranchiseRequest' } } } }
+      responses:
+        '201': { description: Franchise created, content: { application/json: { schema: { $ref: '#/components/schemas/FranchiseResponse' } } } }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /api/v1/customers/me:
+    get:
+      operationId: getMyCustomerProfileV1
+      summary: Get the authenticated customer's profile and addresses
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: Profile, content: { application/json: { schema: { $ref: '#/components/schemas/CustomerResponse' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/Problem' }
+    put:
+      operationId: updateMyCustomerProfileV1
+      summary: Update the authenticated customer's profile
+      security: [{ bearerAuth: [] }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/UpdateCustomerProfileRequest' } } } }
+      responses:
+        '200': { $ref: '#/components/responses/Message' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/Problem' }
+  /api/v1/customers/me/addresses:
+    post:
+      operationId: addMyAddressV1
+      summary: Add an address to the authenticated customer's profile
+      security: [{ bearerAuth: [] }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/CustomerAddressRequest' } } } }
+      responses:
+        '200': { description: Address created, content: { application/json: { schema: { $ref: '#/components/schemas/AddressIdResponse' } } } }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /api/v1/customers/me/addresses/{addressId}:
+    put:
+      operationId: updateMyAddressV1
+      summary: Update an address owned by the authenticated customer
+      security: [{ bearerAuth: [] }]
+      parameters: [{ name: addressId, in: path, required: true, schema: { type: string, format: uuid } }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/CustomerAddressRequest' } } } }
+      responses:
+        '200': { $ref: '#/components/responses/Message' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+    delete:
+      operationId: removeMyAddressV1
+      summary: Remove an address owned by the authenticated customer
+      security: [{ bearerAuth: [] }]
+      parameters: [{ name: addressId, in: path, required: true, schema: { type: string, format: uuid } }]
+      responses:
+        '200': { $ref: '#/components/responses/Message' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /api/v1/customers/me/addresses/{addressId}/default:
+    put:
+      operationId: setDefaultMyAddressV1
+      summary: Set the customer's default address
+      security: [{ bearerAuth: [] }]
+      parameters: [{ name: addressId, in: path, required: true, schema: { type: string, format: uuid } }]
+      responses:
+        '200': { $ref: '#/components/responses/Message' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /api/v1/shipping-rates:
+    get:
+      operationId: listShippingRatesV1
+      summary: List flat shipping rates for Indian states and union territories
+      security: []
+      parameters: [{ name: activeOnly, in: query, description: "When true, returns only active rates; defaults to false.", schema: { type: boolean, default: false } }]
+      responses:
+        '200': { description: Flat INR rates, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/ShippingRateResponse' } } } } }
+        '400': { $ref: '#/components/responses/Problem' }
+    post:
+      operationId: createShippingRateV1
+      summary: Create or reactivate a state shipping rate (Admin role)
+      description: Flat INR shipping only; no tax, distance, courier or carrier calculation.
+      security: [{ bearerAuth: [] }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/CreateShippingRateRequest' } } } }
+      responses:
+        '201': { description: Rate created, content: { application/json: { schema: { $ref: '#/components/schemas/StateCodeResponse' } } } }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /api/v1/shipping-rates/{stateCode}:
+    get:
+      operationId: getShippingRateV1
+      summary: Get a shipping rate by Indian state or union-territory code
+      security: []
+      parameters: [{ name: stateCode, in: path, required: true, description: Two-letter Indian state/UT code., schema: { type: string, minLength: 2, maxLength: 2 } }]
+      responses:
+        '200': { description: State rate, content: { application/json: { schema: { $ref: '#/components/schemas/ShippingRateResponse' } } } }
+        '404': { $ref: '#/components/responses/Problem' }
+    put:
+      operationId: updateShippingRateV1
+      summary: Update a state shipping rate (Admin role)
+      security: [{ bearerAuth: [] }]
+      parameters: [{ name: stateCode, in: path, required: true, schema: { type: string, minLength: 2, maxLength: 2 } }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/UpdateShippingRateRequest' } } } }
+      responses:
+        '200': { $ref: '#/components/responses/Message' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/Problem' }
+    delete:
+      operationId: deactivateShippingRateV1
+      summary: Deactivate a state shipping rate (Admin role)
+      security: [{ bearerAuth: [] }]
+      parameters: [{ name: stateCode, in: path, required: true, schema: { type: string, minLength: 2, maxLength: 2 } }]
+      responses:
+        '200': { $ref: '#/components/responses/Message' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/Problem' }
+  /api/v1/inventory:
+    get:
+      operationId: listInventoryV1
+      summary: List inventory for one franchise
+      description: Admin-only operational lookup because the response includes reserved quantities. Public catalogue clients should use GET /api/v1/products, which exposes sellable availability only. JSON etag values are opaque and unquoted; use quoted HTTP ETags in If-Match.
+      security: [{ bearerAuth: [] }]
+      parameters: [{ name: franchiseId, in: query, required: true, schema: { type: string, minLength: 1 } }]
+      responses:
+        '200': { description: Inventory list, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/InventoryResponse' } } } } }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/v1/admin/orders/{customerId}/{orderId}/status/{status}:
+    post:
+      operationId: updateOrderStatusV1
+      summary: Apply an allowed order fulfilment transition
+      description: Requires the Admin role. COD payment status is not changed by this operation.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: customerId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: orderId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: status, in: path, required: true, description: "Supply the enum name in the route: Pending (0), Confirmed (1), Processing (2), Packed (3), Shipped (4), Delivered (5), or Cancelled (6).", schema: { type: string, enum: [Pending, Confirmed, Processing, Packed, Shipped, Delivered, Cancelled] } }
+      responses:
+        '200': { $ref: '#/components/responses/Message' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /api/v1/admin/orders/reconcile-checkouts:
+    post:
+      operationId: reconcileCheckoutsV1
+      summary: Trigger checkout workflow reconciliation
+      description: Requires the Admin role. Background recovery also runs automatically; this endpoint is for operational intervention.
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: Number of checkout records reconciled, content: { application/json: { schema: { $ref: '#/components/schemas/ReconciliationResponse' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+components:
+  securitySchemes:
+    bearerAuth: { type: http, scheme: bearer, bearerFormat: JWT }
+  parameters:
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: Unique per intentional cart mutation or checkout. After a completed cart mutation, replaying the same key and payload returns the same HTTP 200 success result with a CartMutationResponse body containing the same operation message and the cart's current etag; the ETag header also contains the current validator when available, so it may differ from the original response. Completed checkout replays return the original order. Reusing a key with a different payload returns 409.
+      schema: { type: string, minLength: 1, maxLength: 128 }
+    CartIfMatch:
+      name: If-Match
+      in: header
+      required: true
+      description: Current strong cart ETag, sent as a quoted HTTP entity-tag. Missing preconditions return 400; stale ETags return 412.
+      schema: { type: string, minLength: 1 }
+  responses:
+    Problem:
+      description: RFC 9457 Problem Details response
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/ProblemDetails' }
+    Unauthorized:
+      description: Missing or invalid JWT bearer token
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/ProblemDetails' }
+    Forbidden:
+      description: Authenticated user lacks the required role
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/ProblemDetails' }
+    Message:
+      description: Operation completed
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/MessageResponse' }
+  schemas:
+    ProblemDetails:
+      type: object
+      properties:
+        type: { type: string, format: uri-reference }
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: string }
+        instance: { type: string, format: uri-reference }
+        errors: { type: object, additionalProperties: { type: array, items: { type: string } } }
+        traceId: { type: string }
+    MessageResponse:
+      type: object
+      required: [message]
+      properties: { message: { type: string } }
+    AddressIdResponse:
+      type: object
+      required: [addressId]
+      properties: { addressId: { type: string, format: uuid } }
+    StateCodeResponse:
+      type: object
+      required: [stateCode]
+      properties: { stateCode: { type: string, minLength: 2, maxLength: 2 } }
+    ReconciliationResponse:
+      type: object
+      required: [reconciledCount]
+      properties: { reconciledCount: { type: integer, minimum: 0 } }
+    RegisterRequest:
+      type: object
+      required: [fullName, email, password]
+      properties:
+        fullName: { type: string, minLength: 2, maxLength: 150 }
+        email: { type: string, format: email, maxLength: 256 }
+        password: { type: string, minLength: 8, maxLength: 100, format: password }
+        phoneNumber: { type: string, nullable: true, maxLength: 20, description: Optional Indian mobile number. }
+    LoginRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email: { type: string, format: email }
+        password: { type: string, format: password }
+    AuthResponse:
+      type: object
+      required: [userId, email, roles, accessToken, expiresAtUtc]
+      properties:
+        userId: { type: string }
+        customerId: { type: string, nullable: true }
+        email: { type: string, format: email }
+        roles: { type: array, items: { type: string, enum: [Customer, Admin] } }
+        accessToken: { type: string }
+        expiresAtUtc: { type: string, format: date-time }
+    FranchiseResponse:
+      type: object
+      required: [id, name, code, isActive]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        code: { type: string }
+        description: { type: string, nullable: true }
+        logoUrl: { type: string, nullable: true, format: uri }
+        isActive: { type: boolean }
+    CreateFranchiseRequest:
+      type: object
+      required: [name, code]
+      properties:
+        name: { type: string, maxLength: 100 }
+        code: { type: string, maxLength: 20 }
+        description: { type: string, nullable: true, maxLength: 500 }
+        logoUrl: { type: string, nullable: true, format: uri, maxLength: 500 }
+        isActive: { type: boolean, default: true }
+    CustomerResponse:
+      type: object
+      required: [id, fullName, isActive, createdAtUtc, addresses]
+      properties:
+        id: { type: string, format: uuid }
+        fullName: { type: string }
+        phoneNumber: { type: string, nullable: true }
+        isActive: { type: boolean }
+        createdAtUtc: { type: string, format: date-time }
+        addresses: { type: array, items: { $ref: '#/components/schemas/CustomerAddressResponse' } }
+    CustomerAddressResponse:
+      type: object
+      required: [id, addressLine1, city, stateCode, postalCode, isDefault]
+      properties:
+        id: { type: string, format: uuid }
+        addressLine1: { type: string }
+        addressLine2: { type: string, nullable: true }
+        city: { type: string }
+        stateCode: { type: string, minLength: 2, maxLength: 2 }
+        postalCode: { type: string, pattern: '^[1-9][0-9]{5}$' }
+        isDefault: { type: boolean }
+    CustomerAddressRequest:
+      type: object
+      required: [addressLine1, city, stateCode, postalCode]
+      properties:
+        addressLine1: { type: string, maxLength: 150 }
+        addressLine2: { type: string, nullable: true, maxLength: 150 }
+        city: { type: string, maxLength: 100 }
+        stateCode: { type: string, minLength: 2, maxLength: 2, description: Indian state/UT code validated against the server's supported list. }
+        postalCode: { type: string, pattern: '^[1-9][0-9]{5}$' }
+        isDefault: { type: boolean, description: Accepted when adding an address; ignored for address updates. }
+    UpdateCustomerProfileRequest:
+      type: object
+      required: [fullName]
+      properties:
+        fullName: { type: string, maxLength: 150 }
+        phoneNumber: { type: string, nullable: true, maxLength: 20, description: Optional Indian mobile number; checkout requires a valid number. }
+    CreateShippingRateRequest:
+      type: object
+      required: [stateCode, shippingCharge]
+      properties:
+        stateCode: { type: string, minLength: 2, maxLength: 2, description: Indian state/UT code. }
+        shippingCharge: { type: number, format: decimal, minimum: 0, multipleOf: 0.01, description: Flat INR amount. }
+        stateName: { type: string, nullable: true }
+    UpdateShippingRateRequest:
+      type: object
+      required: [shippingCharge]
+      properties:
+        shippingCharge: { type: number, format: decimal, minimum: 0, multipleOf: 0.01, description: Flat INR amount. }
+        stateName: { type: string, nullable: true }
+    ShippingRateResponse:
+      type: object
+      required: [id, stateCode, shippingCharge, isActive, createdAtUtc, updatedAtUtc]
+      properties:
+        id: { type: string }
+        stateCode: { type: string, minLength: 2, maxLength: 2 }
+        stateName: { type: string, nullable: true }
+        shippingCharge: { type: number, format: decimal, minimum: 0, multipleOf: 0.01, description: INR with at most two fractional digits. }
+        isActive: { type: boolean }
+        createdAtUtc: { type: string, format: date-time }
+        updatedAtUtc: { type: string, format: date-time }
+    ProductListingResponse:
+      type: object
+      required: [items, continuationToken]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/ProductResponse' } }
+        continuationToken: { type: string, nullable: true }
+    ProductResponse:
+      type: object
+      required: [id, franchiseId, name, productType, variants, price, isActive, createdAtUtc, updatedAtUtc, etag]
+      properties:
+        id: { type: string, format: uuid }
+        franchiseId: { type: string }
+        name: { type: string }
+        description: { type: string, nullable: true }
+        productType: { type: string, enum: [Jersey, Cap, Flag, Signed Photograph, Other], description: "Allowed values are case-insensitive on input; legacy stored values outside this set may still be returned." }
+        variants: { type: array, items: { $ref: '#/components/schemas/ProductVariantResponse' } }
+        price: { type: number, format: decimal, minimum: 0.01, multipleOf: 0.01, description: INR with at most two fractional digits }
+        isActive: { type: boolean }
+        createdAtUtc: { type: string, format: date-time }
+        updatedAtUtc: { type: string, format: date-time }
+        imageUrl: { type: string, nullable: true }
+        etag: { type: string, nullable: true, description: Null only when the persistence layer did not provide an entity validator; price updates require a non-null current value. }
+    ProductVariantResponse:
+      type: object
+      required: [id, sku, isActive, availableQuantity, stockStatus, isAvailable]
+      description: availableQuantity is null and stockStatus is Unavailable when the variant has no inventory record; inactive products or variants are also Unavailable.
+      properties:
+        id: { type: string, format: uuid }
+        sku: { type: string }
+        size: { type: string, nullable: true }
+        editionSize: { type: integer, nullable: true }
+        isActive: { type: boolean }
+        availableQuantity: { type: integer, minimum: 0, nullable: true, description: Null only when no inventory record exists; otherwise this is current sellable stock. }
+        stockStatus: { type: string, enum: [Unavailable, OutOfStock, InStock], description: Always non-null. Unavailable means inactive product/variant or missing inventory; OutOfStock means known sellable stock is zero; InStock means sellable stock is positive. }
+        isAvailable: { type: boolean, description: Always non-null; true only when product and variant are active and sellable stock is greater than zero. }
+    CreateProductRequest:
+      type: object
+      required: [franchiseId, name, productType, price, variants]
+      properties:
+        franchiseId: { type: string }
+        name: { type: string, maxLength: 100 }
+        description: { type: string, nullable: true, maxLength: 500 }
+        imageUrl: { type: string, nullable: true, format: uri, maxLength: 2048 }
+        productType: { type: string, enum: [Jersey, Cap, Flag, Signed Photograph, Other] }
+        price: { type: number, format: decimal, minimum: 0.01, multipleOf: 0.01, description: INR with at most two fractional digits }
+        isActive: { type: boolean, default: true }
+        variants: { type: array, minItems: 1, items: { $ref: '#/components/schemas/CreateProductVariantRequest' } }
+    CreateProductVariantRequest:
+      type: object
+      required: [id, sku]
+      properties:
+        id: { type: string, format: uuid }
+        sku: { type: string }
+        size: { type: string, nullable: true }
+        editionSize: { type: integer, minimum: 1, nullable: true }
+        isActive: { type: boolean, default: true }
+    UpdateProductPriceRequest:
+      type: object
+      required: [price]
+      properties:
+        price: { type: number, format: decimal, minimum: 0.01, multipleOf: 0.01, description: INR with at most two fractional digits }
+        changeReason: { type: integer, enum: [1, 2], default: 1, description: "PriceChangeReason: AdministrativeUpdate=1, CatalogueUpdate=2" }
+    CartMutationResponse:
+      type: object
+      required: [message, etag]
+      description: A completed replay returns HTTP 200 with a CartMutationResponse body containing the same operation-specific success message as the original response and the cart's current opaque, unquoted etag. The ETag response header also contains the current validator when available; the ETag may have changed since the original response. Reusing a key with a different payload returns Problem Details 409.
+      properties:
+        message: { type: string, enum: ["Item added to cart successfully.", "Cart item quantity updated successfully.", "Cart item removed successfully.", "Cart cleared successfully."] }
+        etag: { type: string, nullable: true, description: Opaque unquoted validator; use the quoted value in If-Match when non-null. }
+    AdjustInventoryStockRequest:
+      type: object
+      required: [franchiseId, productId, variantId, quantityChange, changeReason]
+      properties:
+        franchiseId: { type: string, maxLength: 50 }
+        productId: { type: string, maxLength: 100 }
+        variantId: { type: string, maxLength: 100 }
+        quantityChange: { type: integer, minimum: -1000000, maximum: 1000000, description: Must be non-zero. }
+        changeReason: { type: integer, enum: [1, 2, 3, 4, 5, 6, 7], description: "InventoryChangeReason: InitialStock=1, Purchase=2, OrderCancellation=3, ManualAdjustment=4, DamagedStock=5, StockReconciliation=6, ReturnReceived=7" }
+        remarks: { type: string, nullable: true, maxLength: 500 }
+        referenceId: { type: string, nullable: true, maxLength: 100 }
+    InventoryResponse:
+      type: object
+      required: [id, franchiseId, productId, variantId, onHandQuantity, reservedQuantity, sellableQuantity, updatedAtUtc, etag]
+      properties:
+        id: { type: string }
+        franchiseId: { type: string }
+        productId: { type: string }
+        variantId: { type: string }
+        onHandQuantity: { type: integer }
+        reservedQuantity: { type: integer }
+        sellableQuantity: { type: integer }
+        updatedAtUtc: { type: string, format: date-time }
+        etag: { type: string, nullable: true, description: Current opaque validator. Null only when persistence did not provide one; conditional adjustments require a non-null value. }
+    CartResponse:
+      type: object
+      required: [id, customerId, items, totalQuantity, totalAmount, createdAtUtc, updatedAtUtc, etag]
+      description: "etag is a lowercase JSON property containing the opaque unquoted value; the equivalent HTTP ETag response header is quoted when etag is non-null. A missing cart returns 404 without a validator; use If-None-Match: * for the first add."
+      properties:
+        id: { type: string, format: uuid }
+        customerId: { type: string, format: uuid }
+        items: { type: array, items: { $ref: '#/components/schemas/CartItemResponse' } }
+        totalQuantity: { type: integer }
+        totalAmount: { type: number, format: decimal, multipleOf: 0.01, description: INR; JSON number serialized from a .NET decimal value. }
+        createdAtUtc: { type: string, format: date-time }
+        updatedAtUtc: { type: string, format: date-time }
+        etag: { type: string, nullable: true, description: Opaque unquoted cart validator; null means conditional mutations cannot proceed safely. }
+    CartItemResponse:
+      type: object
+      required: [id, productId, variantId, quantity, unitPriceAtAdd, availableQuantityAtAdd, totalPrice, currentUnitPrice, currentAvailableQuantity, isAvailable, isPriceChanged, isStockChanged]
+      description: currentUnitPrice and currentAvailableQuantity are null when their current product/variant/inventory records cannot be resolved. isPriceChanged compares currentUnitPrice with unitPriceAtAdd; isStockChanged compares currentAvailableQuantity with availableQuantityAtAdd; isAvailable is true only when the product and variant are active and current sellable stock covers quantity.
+      properties:
+        id: { type: string, format: uuid }
+        productId: { type: string, format: uuid }
+        variantId: { type: string, format: uuid }
+        quantity: { type: integer, minimum: 1, maximum: 10 }
+        unitPriceAtAdd: { type: number, format: decimal, multipleOf: 0.01, description: INR; JSON number serialized from a .NET decimal value. }
+        availableQuantityAtAdd: { type: integer }
+        totalPrice: { type: number, format: decimal, multipleOf: 0.01, description: INR; JSON number serialized from a .NET decimal value. }
+        currentUnitPrice: { type: number, format: decimal, multipleOf: 0.01, nullable: true, description: Null when the product cannot be resolved; otherwise INR represented as a .NET decimal serialized as a JSON number. }
+        currentAvailableQuantity: { type: integer, minimum: 0, nullable: true, description: Null when the variant or inventory record cannot be resolved. }
+        isAvailable: { type: boolean }
+        isPriceChanged: { type: boolean }
+        isStockChanged: { type: boolean }
+    OrderListingResponse:
+      type: object
+      required: [items, continuationToken]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/OrderResponse' } }
+        continuationToken: { type: string, nullable: true }
+    OrderItemResponse:
+      type: object
+      required: [id, franchiseId, productId, productName, variantId, sku, size, quantity, unitPrice, totalPrice]
+      properties:
+        id: { type: string, format: uuid }
+        franchiseId: { type: string }
+        productId: { type: string, format: uuid }
+        productName: { type: string }
+        variantId: { type: string, format: uuid }
+        sku: { type: string }
+        size: { type: string }
+        quantity: { type: integer, minimum: 1 }
+        unitPrice: { type: number, format: decimal, multipleOf: 0.01, description: INR; JSON number serialized from a .NET decimal value. }
+        totalPrice: { type: number, format: decimal, multipleOf: 0.01, description: INR; JSON number serialized from a .NET decimal value. }
+    OrderShippingAddressResponse:
+      type: object
+      required: [recipientName, phoneNumber, addressLine1, city, stateCode, postalCode, country]
+      properties:
+        recipientName: { type: string }
+        phoneNumber: { type: string }
+        addressLine1: { type: string }
+        addressLine2: { type: string, nullable: true }
+        city: { type: string }
+        stateCode: { type: string }
+        postalCode: { type: string }
+        country: { type: string }
+    OrderStatusHistoryResponse:
+      type: object
+      required: [id, newStatus, changedAtUtc]
+      properties:
+        id: { type: string, format: uuid }
+        previousStatus: { type: integer, nullable: true, enum: [0, 1, 2, 3, 4, 5, 6] }
+        newStatus: { type: integer, enum: [0, 1, 2, 3, 4, 5, 6] }
+        remarks: { type: string, nullable: true }
+        changedAtUtc: { type: string, format: date-time }
+    OrderResponse:
+      type: object
+      required: [id, orderNumber, customerId, items, shippingAddress, status, paymentMethod, paymentStatus, subtotal, shippingCharge, grandTotal, totalQuantity, createdAtUtc, updatedAtUtc, statusHistory]
+      description: Full order resource; COD payment status stays pending until an authorized collection process records payment.
+      properties:
+        id: { type: string, format: uuid }
+        orderNumber: { type: string }
+        customerId: { type: string, format: uuid }
+        items: { type: array, items: { $ref: '#/components/schemas/OrderItemResponse' } }
+        shippingAddress: { $ref: '#/components/schemas/OrderShippingAddressResponse' }
+        status: { type: integer, enum: [0, 1, 2, 3, 4, 5, 6], description: "Pending=0, Confirmed=1, Processing=2, Packed=3, Shipped=4, Delivered=5, Cancelled=6" }
+        paymentMethod: { type: integer, enum: [1], description: "CashOnDelivery=1" }
+        paymentStatus: { type: integer, enum: [1, 2], description: "Pending=1, Paid=2" }
+        subtotal: { type: number, format: decimal, multipleOf: 0.01, description: INR; JSON number serialized from a .NET decimal value. }
+        shippingCharge: { type: number, format: decimal, multipleOf: 0.01, description: INR; JSON number serialized from a .NET decimal value. }
+        grandTotal: { type: number, format: decimal, multipleOf: 0.01, description: INR; JSON number serialized from a .NET decimal value. }
+        totalQuantity: { type: integer }
+        createdAtUtc: { type: string, format: date-time }
+        updatedAtUtc: { type: string, format: date-time }
+        statusHistory: { type: array, items: { $ref: '#/components/schemas/OrderStatusHistoryResponse' } }

@@ -1,0 +1,97 @@
+using Microsoft.Azure.Cosmos;
+
+namespace IplMerchandise.Infrastructure.CosmosDb;
+
+public sealed class CosmosDbInitializer
+{
+    private readonly CosmosClient _cosmosClient;
+    private readonly string _databaseName;
+
+    private static readonly ContainerDefinition[] Containers =
+    [
+        new("Franchises", "/id"),
+        new("Products", "/franchiseId", [["/name", "/id"]]),
+        new("Inventory", "/franchiseId"),
+        new("InventoryAudits", "/franchiseId"),
+        new("PriceAudits", "/franchiseId"),
+        new("Customers", "/id"),
+        new("Carts", "/customerId"),
+        new("Orders", "/customerId", [["/createdAtUtc", "/id"]]),
+        new("ShippingRates", "/stateCode"),
+        new("IdempotencyRecords", "/customerId")
+    ];
+
+    public CosmosDbInitializer(
+        CosmosClient cosmosClient,
+        string databaseName)
+    {
+        ArgumentNullException.ThrowIfNull(cosmosClient);
+        ArgumentException.ThrowIfNullOrWhiteSpace(databaseName);
+
+        _cosmosClient = cosmosClient;
+        _databaseName = databaseName;
+    }
+
+    public async Task InitializeAsync(
+        CancellationToken cancellationToken = default)
+    {
+        var databaseResponse =
+            await _cosmosClient.CreateDatabaseIfNotExistsAsync(
+                _databaseName,
+                cancellationToken: cancellationToken);
+
+        var database = databaseResponse.Database;
+
+        foreach (var definition in Containers)
+        {
+            var containerProperties = new ContainerProperties(
+                definition.Name,
+                definition.PartitionKeyPath);
+            AddCompositeIndexes(containerProperties.IndexingPolicy, definition.CompositeIndexes);
+
+            var response = await database.CreateContainerIfNotExistsAsync(
+                containerProperties,
+                cancellationToken: cancellationToken);
+
+            if (definition.CompositeIndexes is null)
+                continue;
+
+            var existingResponse = await response.Container.ReadContainerAsync(cancellationToken: cancellationToken);
+            var existingProperties = existingResponse.Resource;
+            if (AddCompositeIndexes(existingProperties.IndexingPolicy, definition.CompositeIndexes))
+                await response.Container.ReplaceContainerAsync(existingProperties, cancellationToken: cancellationToken);
+        }
+    }
+
+    private static bool AddCompositeIndexes(
+        IndexingPolicy indexingPolicy,
+        IReadOnlyList<IReadOnlyList<string>>? definitions)
+    {
+        if (definitions is null)
+            return false;
+
+        var changed = false;
+        foreach (var definition in definitions)
+        {
+            var exists = indexingPolicy.CompositeIndexes.Any(index =>
+                index.Select(path => path.Path).SequenceEqual(definition, StringComparer.OrdinalIgnoreCase));
+            if (exists)
+                continue;
+
+            indexingPolicy.CompositeIndexes.Add(new System.Collections.ObjectModel.Collection<CompositePath>(
+                definition.Select(path => new CompositePath
+                {
+                    Path = path,
+                    Order = CompositePathSortOrder.Ascending
+                }).ToList()));
+            changed = true;
+        }
+
+        return changed;
+    }
+
+    private sealed record ContainerDefinition(
+        string Name,
+        string PartitionKeyPath,
+        IReadOnlyList<IReadOnlyList<string>>? CompositeIndexes = null);
+}

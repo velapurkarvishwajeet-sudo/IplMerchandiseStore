@@ -24,6 +24,7 @@ EndProject
 Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Solution Items", "Solution Items", "{4779BA10-9D14-49DE-BCCD-C121D91E6E05}"
 	ProjectSection(SolutionItems) = preProject
 		.editorconfig = .editorconfig
+		.gitattributes = .gitattributes
 		Directory.Build.props = Directory.Build.props
 		README.md = README.md
 	EndProjectSection

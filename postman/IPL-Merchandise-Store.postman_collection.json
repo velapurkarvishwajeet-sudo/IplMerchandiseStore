@@ -1,0 +1,106 @@
+{
+  "info": {
+    "_postman_id": "4e79ca5c-8e97-4fdb-85be-83c75c862910",
+    "name": "IPL Merchandise Store API",
+    "description": "API requests across all controllers. Import and configure variables; credentials are blank placeholders. Authenticate customer and Admin separately. See postman/README.md for secret-based Admin bootstrap setup and request order.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "noauth"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:5233", "type": "string" },
+    { "key": "customerEmail", "value": "customer@example.test", "type": "string" },
+    { "key": "customerPassword", "value": "", "type": "string" },
+    { "key": "adminEmail", "value": "admin@iplmerchandisestore.local", "type": "string" },
+    { "key": "adminPassword", "value": "", "type": "string" },
+    { "key": "customerToken", "value": "", "type": "string" },
+    { "key": "adminToken", "value": "", "type": "string" },
+    { "key": "customerId", "value": "", "type": "string" },
+    { "key": "franchiseId", "value": "", "type": "string" },
+    { "key": "productId", "value": "", "type": "string" },
+    { "key": "variantId", "value": "", "type": "string" },
+    { "key": "inventoryEtag", "value": "", "type": "string" },
+    { "key": "addressId", "value": "", "type": "string" },
+    { "key": "orderId", "value": "", "type": "string" },
+    { "key": "orderNumber", "value": "", "type": "string" },
+    { "key": "createdFranchiseId", "value": "", "type": "string" },
+    { "key": "postmanVariantId", "value": "8c722b8e-3c33-4a14-8d86-4c57986e72e9", "type": "string" }
+  ],
+  "item": [
+    {
+      "name": "Authentication",
+      "item": [
+        {
+          "name": "Register customer (run once per email)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["if (pm.response.code === 201) {", "  const body = pm.response.json();", "  pm.collectionVariables.set('customerToken', body.accessToken);", "  pm.collectionVariables.set('customerId', body.customerId || '');", "}"] } }],
+          "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\n  \"fullName\": \"Sample Customer\",\n  \"email\": \"{{customerEmail}}\",\n  \"password\": \"{{customerPassword}}\",\n  \"phoneNumber\": \"+919876543210\"\n}", "options": { "raw": { "language": "json" } } }, "url": { "raw": "{{baseUrl}}/api/auth/register", "host": ["{{baseUrl}}"], "path": ["api", "auth", "register"] } }
+        },
+        {
+          "name": "Login customer (stores customerToken)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["if (pm.response.code === 200) {", "  const body = pm.response.json();", "  pm.collectionVariables.set('customerToken', body.accessToken);", "  pm.collectionVariables.set('customerId', body.customerId || '');", "}"] } }],
+          "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\n  \"email\": \"{{customerEmail}}\",\n  \"password\": \"{{customerPassword}}\"\n}", "options": { "raw": { "language": "json" } } }, "url": { "raw": "{{baseUrl}}/api/auth/login", "host": ["{{baseUrl}}"], "path": ["api", "auth", "login"] } }
+        },
+        {
+          "name": "Login admin (stores adminToken; account must be provisioned first)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["if (pm.response.code === 200) {", "  const body = pm.response.json();", "  pm.collectionVariables.set('adminToken', body.accessToken);", "}"] } }],
+          "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\n  \"email\": \"{{adminEmail}}\",\n  \"password\": \"{{adminPassword}}\"\n}", "options": { "raw": { "language": "json" } } }, "url": { "raw": "{{baseUrl}}/api/auth/login", "host": ["{{baseUrl}}"], "path": ["api", "auth", "login"] } }
+        }
+      ]
+    },
+    {
+      "name": "Public catalogue and shipping lookups",
+      "item": [
+        { "name": "List franchises", "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["if (pm.response.code === 200) {", "  const rows = pm.response.json();", "  if (rows.length) pm.collectionVariables.set('franchiseId', rows[0].id);", "}"] } }], "request": { "method": "GET", "url": { "raw": "{{baseUrl}}/api/franchises?activeOnly=true", "host": ["{{baseUrl}}"], "path": ["api", "franchises"], "query": [{ "key": "activeOnly", "value": "true" }] } } },
+        { "name": "List products for selected franchise", "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["if (pm.response.code === 200) {", "  const rows = pm.response.json();", "  if (rows.length) {", "    pm.collectionVariables.set('productId', rows[0].id);", "    if (rows[0].variants && rows[0].variants.length) pm.collectionVariables.set('variantId', rows[0].variants[0].id);", "  }", "}"] } }], "request": { "method": "GET", "url": { "raw": "{{baseUrl}}/api/products?franchiseId={{franchiseId}}&activeOnly=true", "host": ["{{baseUrl}}"], "path": ["api", "products"], "query": [{ "key": "franchiseId", "value": "{{franchiseId}}" }, { "key": "activeOnly", "value": "true" }] } } },
+        { "name": "List inventory for selected franchise", "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["if (pm.response.code === 200) {", "  const rows = pm.response.json();", "  const productId = pm.collectionVariables.get('productId');", "  const variantId = pm.collectionVariables.get('variantId');", "  const item = rows.find(row => row.productId === productId && row.variantId === variantId);", "  if (item && item.etag) pm.collectionVariables.set('inventoryEtag', item.etag);", "}"] } }], "request": { "method": "GET", "url": { "raw": "{{baseUrl}}/api/inventory?franchiseId={{franchiseId}}", "host": ["{{baseUrl}}"], "path": ["api", "inventory"], "query": [{ "key": "franchiseId", "value": "{{franchiseId}}" }] } } },
+        { "name": "List active shipping rates", "request": { "method": "GET", "url": { "raw": "{{baseUrl}}/api/shipping-rates?activeOnly=true", "host": ["{{baseUrl}}"], "path": ["api", "shipping-rates"], "query": [{ "key": "activeOnly", "value": "true" }] } } },
+        { "name": "Get shipping rate (Maharashtra)", "request": { "method": "GET", "url": { "raw": "{{baseUrl}}/api/shipping-rates/MH", "host": ["{{baseUrl}}"], "path": ["api", "shipping-rates", "MH"] } } }
+      ]
+    },
+    {
+      "name": "Customer profile and addresses (Customer bearer token)",
+      "item": [
+        { "name": "Get my profile", "request": { "method": "GET", "header": [{ "key": "Authorization", "value": "Bearer {{customerToken}}" }], "url": { "raw": "{{baseUrl}}/api/customers/me", "host": ["{{baseUrl}}"], "path": ["api", "customers", "me"] } } },
+        { "name": "Update my profile", "request": { "method": "PUT", "header": [{ "key": "Authorization", "value": "Bearer {{customerToken}}" }, { "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\n  \"fullName\": \"Sample Customer\",\n  \"phoneNumber\": \"+919876543210\"\n}", "options": { "raw": { "language": "json" } } }, "url": { "raw": "{{baseUrl}}/api/customers/me", "host": ["{{baseUrl}}"], "path": ["api", "customers", "me"] } } },
+        { "name": "Add address (stores addressId)", "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["if (pm.response.code >= 200 && pm.response.code < 300) {", "  const body = pm.response.json();", "  if (body.addressId) pm.collectionVariables.set('addressId', body.addressId);", "}"] } }], "request": { "method": "POST", "header": [{ "key": "Authorization", "value": "Bearer {{customerToken}}" }, { "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\n  \"addressLine1\": \"10 Example Road\",\n  \"addressLine2\": \"Apartment 2\",\n  \"city\": \"Mumbai\",\n  \"stateCode\": \"MH\",\n  \"postalCode\": \"400001\",\n  \"isDefault\": true\n}", "options": { "raw": { "language": "json" } } }, "url": { "raw": "{{baseUrl}}/api/customers/me/addresses", "host": ["{{baseUrl}}"], "path": ["api", "customers", "me", "addresses"] } } },
+        { "name": "Update address", "request": { "method": "PUT", "header": [{ "key": "Authorization", "value": "Bearer {{customerToken}}" }, { "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\n  \"addressLine1\": \"10 Updated Example Road\",\n  \"addressLine2\": \"Apartment 2\",\n  \"city\": \"Mumbai\",\n  \"stateCode\": \"MH\",\n  \"postalCode\": \"400001\"\n}", "options": { "raw": { "language": "json" } } }, "url": { "raw": "{{baseUrl}}/api/customers/me/addresses/{{addressId}}", "host": ["{{baseUrl}}"], "path": ["api", "customers", "me", "addresses", "{{addressId}}"] } } },
+        { "name": "Set default address", "request": { "method": "PUT", "header": [{ "key": "Authorization", "value": "Bearer {{customerToken}}" }], "url": { "raw": "{{baseUrl}}/api/customers/me/addresses/{{addressId}}/default", "host": ["{{baseUrl}}"], "path": ["api", "customers", "me", "addresses", "{{addressId}}", "default"] } } },
+        { "name": "Remove address (run last if needed)", "request": { "method": "DELETE", "header": [{ "key": "Authorization", "value": "Bearer {{customerToken}}" }], "url": { "raw": "{{baseUrl}}/api/customers/me/addresses/{{addressId}}", "host": ["{{baseUrl}}"], "path": ["api", "customers", "me", "addresses", "{{addressId}}"] } } }
+      ]
+    },
+    {
+      "name": "Cart and customer orders (Customer bearer token)",
+      "item": [
+        { "name": "Get my cart", "request": { "method": "GET", "header": [{ "key": "Authorization", "value": "Bearer {{customerToken}}" }], "url": { "raw": "{{baseUrl}}/api/cart", "host": ["{{baseUrl}}"], "path": ["api", "cart"] } } },
+        { "name": "Add item to cart", "request": { "method": "POST", "header": [{ "key": "Idempotency-Key", "value": "cart-add-{{$guid}}" }, { "key": "Authorization", "value": "Bearer {{customerToken}}" }, { "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\n  \"franchiseId\": \"{{franchiseId}}\",\n  \"productId\": \"{{productId}}\",\n  \"variantId\": \"{{variantId}}\",\n  \"quantity\": 1\n}", "options": { "raw": { "language": "json" } } }, "url": { "raw": "{{baseUrl}}/api/cart/items", "host": ["{{baseUrl}}"], "path": ["api", "cart", "items"] } } },
+        { "name": "Update cart item quantity", "request": { "method": "PUT", "header": [{ "key": "Idempotency-Key", "value": "cart-update-{{$guid}}" }, { "key": "Authorization", "value": "Bearer {{customerToken}}" }, { "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\n  \"quantity\": 2\n}", "options": { "raw": { "language": "json" } } }, "url": { "raw": "{{baseUrl}}/api/cart/items/{{variantId}}", "host": ["{{baseUrl}}"], "path": ["api", "cart", "items", "{{variantId}}"] } } },
+        { "name": "Remove cart item", "request": { "method": "DELETE", "header": [{ "key": "Idempotency-Key", "value": "cart-remove-{{$guid}}" }, { "key": "Authorization", "value": "Bearer {{customerToken}}" }], "url": { "raw": "{{baseUrl}}/api/cart/items/{{variantId}}", "host": ["{{baseUrl}}"], "path": ["api", "cart", "items", "{{variantId}}"] } } },
+        { "name": "Clear cart (use after other cart tests)", "request": { "method": "DELETE", "header": [{ "key": "Authorization", "value": "Bearer {{customerToken}}" }], "url": { "raw": "{{baseUrl}}/api/cart", "host": ["{{baseUrl}}"], "path": ["api", "cart"] } } },
+        { "name": "Checkout COD (run after adding cart item and address)", "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["if (pm.response.code === 201) {", "  const body = pm.response.json();", "  pm.collectionVariables.set('orderId', body.id);", "  pm.collectionVariables.set('orderNumber', body.orderNumber);", "}"] } }], "request": { "method": "POST", "header": [{ "key": "Authorization", "value": "Bearer {{customerToken}}" }, { "key": "Content-Type", "value": "application/json" }, { "key": "Idempotency-Key", "value": "postman-checkout-{{customerId}}-001" }], "body": { "mode": "raw", "raw": "{\n  \"addressId\": \"{{addressId}}\",\n  \"idempotencyKey\": \"postman-checkout-{{customerId}}-001\"\n}", "options": { "raw": { "language": "json" } } }, "url": { "raw": "{{baseUrl}}/api/orders/checkout", "host": ["{{baseUrl}}"], "path": ["api", "orders", "checkout"] } } },
+        { "name": "List my orders", "request": { "method": "GET", "header": [{ "key": "Authorization", "value": "Bearer {{customerToken}}" }], "url": { "raw": "{{baseUrl}}/api/orders", "host": ["{{baseUrl}}"], "path": ["api", "orders"] } } },
+        { "name": "Get my order and status history", "request": { "method": "GET", "header": [{ "key": "Authorization", "value": "Bearer {{customerToken}}" }], "url": { "raw": "{{baseUrl}}/api/orders/{{orderId}}", "host": ["{{baseUrl}}"], "path": ["api", "orders", "{{orderId}}"] } } },
+        { "name": "Cancel my order (if current lifecycle allows it)", "request": { "method": "POST", "header": [{ "key": "Authorization", "value": "Bearer {{customerToken}}" }], "url": { "raw": "{{baseUrl}}/api/orders/{{orderId}}/cancel", "host": ["{{baseUrl}}"], "path": ["api", "orders", "{{orderId}}", "cancel"] } } }
+      ]
+    },
+    {
+      "name": "Admin-only operations (Admin bearer token)",
+      "item": [
+        { "name": "Create franchise", "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["if (pm.response.code === 201) {", "  const body = pm.response.json();", "  if (body.id) pm.collectionVariables.set('createdFranchiseId', body.id);", "}"] } }], "request": { "method": "POST", "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }, { "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\n  \"name\": \"Postman Test Franchise\",\n  \"code\": \"PTM\",\n  \"description\": \"Temporary API test franchise\",\n  \"logoUrl\": \"https://example.test/logo.png\",\n  \"isActive\": true\n}", "options": { "raw": { "language": "json" } } }, "url": { "raw": "{{baseUrl}}/api/franchises", "host": ["{{baseUrl}}"], "path": ["api", "franchises"] } } },
+        { "name": "Create product", "request": { "method": "POST", "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }, { "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\n  \"franchiseId\": \"{{franchiseId}}\",\n  \"name\": \"Postman Test Scarf\",\n  \"description\": \"Temporary product for API verification\",\n  \"imageUrl\": \"https://example.test/scarf.png\",\n  \"productType\": \"Other\",\n  \"price\": 799.00,\n  \"isActive\": true,\n  \"variants\": [\n    {\n      \"id\": \"{{postmanVariantId}}\",\n      \"sku\": \"PTM-SCARF-OS\",\n      \"size\": \"One size\",\n      \"isActive\": true\n    }\n  ]\n}", "options": { "raw": { "language": "json" } } }, "url": { "raw": "{{baseUrl}}/api/products", "host": ["{{baseUrl}}"], "path": ["api", "products"] } } },
+        { "name": "Adjust inventory stock (Admin only)", "request": { "method": "POST", "header": [{ "key": "If-Match", "value": "{{inventoryEtag}}" }, { "key": "Authorization", "value": "Bearer {{adminToken}}" }, { "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\n  \"franchiseId\": \"{{franchiseId}}\",\n  \"productId\": \"{{productId}}\",\n  \"variantId\": \"{{variantId}}\",\n  \"quantityChange\": 5,\n  \"changeReason\": 4,\n  \n  \"remarks\": \"Postman API test adjustment\",\n  \"referenceId\": \"POSTMAN-INV-001\"\n}", "options": { "raw": { "language": "json" } } }, "url": { "raw": "{{baseUrl}}/api/inventory/adjustments", "host": ["{{baseUrl}}"], "path": ["api", "inventory", "adjustments"] } } },
+        { "name": "Create/reactivate shipping rate", "request": { "method": "POST", "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }, { "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\n  \"stateCode\": \"MH\",\n  \"shippingCharge\": 99.00,\n  \"stateName\": \"Maharashtra\"\n}", "options": { "raw": { "language": "json" } } }, "url": { "raw": "{{baseUrl}}/api/shipping-rates", "host": ["{{baseUrl}}"], "path": ["api", "shipping-rates"] } } },
+        { "name": "Update shipping rate", "request": { "method": "PUT", "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }, { "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\n  \"shippingCharge\": 109.00,\n  \"stateName\": \"Maharashtra\"\n}", "options": { "raw": { "language": "json" } } }, "url": { "raw": "{{baseUrl}}/api/shipping-rates/MH", "host": ["{{baseUrl}}"], "path": ["api", "shipping-rates", "MH"] } } },
+        { "name": "Deactivate shipping rate (run last; impacts checkout for this state)", "request": { "method": "DELETE", "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }], "url": { "raw": "{{baseUrl}}/api/shipping-rates/MH", "host": ["{{baseUrl}}"], "path": ["api", "shipping-rates", "MH"] } } },
+        { "name": "Update fulfilment status (use Confirmed, Processing, Packed, Shipped, or Delivered)", "request": { "method": "POST", "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }, { "key": "Content-Type", "value": "application/json" }], "url": { "raw": "{{baseUrl}}/api/admin/orders/{{customerId}}/{{orderId}}/status/Confirmed", "host": ["{{baseUrl}}"], "path": ["api", "admin", "orders", "{{customerId}}", "{{orderId}}", "status", "Confirmed"] } } },
+        { "name": "Reconcile incomplete checkouts", "request": { "method": "POST", "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }], "url": { "raw": "{{baseUrl}}/api/admin/orders/reconcile-checkouts", "host": ["{{baseUrl}}"], "path": ["api", "admin", "orders", "reconcile-checkouts"] } } }
+      ]
+    },
+    {
+      "name": "Authorization checks",
+      "item": [
+        { "name": "Customer token must be denied franchise creation (expect 403)", "request": { "method": "POST", "header": [{ "key": "Authorization", "value": "Bearer {{customerToken}}" }, { "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\n  \"name\": \"Denied Customer Franchise\",\n  \"code\": \"DENY\",\n  \"isActive\": true\n}", "options": { "raw": { "language": "json" } } }, "url": { "raw": "{{baseUrl}}/api/franchises", "host": ["{{baseUrl}}"], "path": ["api", "franchises"] } } }
+      ]
+    }
+  ]
+}
