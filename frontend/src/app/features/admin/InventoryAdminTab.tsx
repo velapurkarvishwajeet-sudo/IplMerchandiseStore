@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import type { FormEvent } from "react";
 import {
   Box,
@@ -25,9 +25,11 @@ import {
 import SearchRoundedIcon from "@mui/icons-material/SearchRounded";
 import TuneRoundedIcon from "@mui/icons-material/TuneRounded";
 
-import { adjustInventory, getAllAdminProducts, getInventory } from "./adminApi";
+import { adjustInventory, getAdminInventoryPage, getAllAdminProducts } from "./adminApi";
 import type { Franchise, Inventory, Product } from "./adminApi";
 import type { AdminTabProps } from "./adminTabTypes";
+import AdminTablePagination from "./AdminTablePagination";
+import useAdminCursorTable from "./useAdminCursorTable";
 
 interface InventoryAdminTabProps extends AdminTabProps {
   franchises: Franchise[];
@@ -39,10 +41,9 @@ export default function InventoryAdminTab({
   setError,
 }: InventoryAdminTabProps) {
   const [franchiseId, setFranchiseId] = useState("");
-  const [inventory, setInventory] = useState<Inventory[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
-  const [loadedFranchiseId, setLoadedFranchiseId] = useState("");
   const [search, setSearch] = useState("");
+  const [appliedSearch, setAppliedSearch] = useState("");
   const [recordToAdjust, setRecordToAdjust] = useState<Inventory | null>(null);
   const [onHandQuantity, setOnHandQuantity] = useState("0");
   const [changeReason, setChangeReason] = useState("4");
@@ -57,27 +58,27 @@ export default function InventoryAdminTab({
     "";
 
   useEffect(() => {
-    if (!selectedFranchiseId) {
-      return;
-    }
+    const timer = window.setTimeout(
+      () => setAppliedSearch(search.trim()),
+      300,
+    );
+    return () => window.clearTimeout(timer);
+  }, [search]);
 
-    let isCurrent = true;
-    void getInventory(selectedFranchiseId)
-      .then((items) => {
-        if (isCurrent) {
-          setInventory(items);
-          setLoadedFranchiseId(selectedFranchiseId);
-        }
-      })
-      .catch((loadError: unknown) => {
-        if (isCurrent)
-          setError(loadError instanceof Error ? loadError.message : "Unable to load inventory.");
-      });
-
-    return () => {
-      isCurrent = false;
-    };
-  }, [selectedFranchiseId, setError]);
+  const fetchInventoryPage = useCallback(async (
+    pageSize: number,
+    continuationToken: string | null,
+  ) => {
+    if (!selectedFranchiseId)
+      return { items: [] as Inventory[], continuationToken: null };
+    return getAdminInventoryPage({
+      franchiseId: selectedFranchiseId,
+      pageSize,
+      continuationToken,
+      search: appliedSearch,
+    });
+  }, [appliedSearch, selectedFranchiseId]);
+  const inventoryTable = useAdminCursorTable(fetchInventoryPage, setError);
 
   useEffect(() => {
     let isCurrent = true;
@@ -95,11 +96,7 @@ export default function InventoryAdminTab({
     };
   }, [setError]);
 
-  const loadInventory = async () => {
-    if (!selectedFranchiseId) return;
-    setInventory(await getInventory(selectedFranchiseId));
-    setLoadedFranchiseId(selectedFranchiseId);
-  };
+  const loadInventory = async () => inventoryTable.refresh();
 
   const productsById = useMemo(
     () => new Map(
@@ -119,27 +116,8 @@ export default function InventoryAdminTab({
     return [variant.size, variant.sku].filter(Boolean).join(" · ") || item.variantId;
   };
 
-  const currentInventory = useMemo(
-    () => loadedFranchiseId === selectedFranchiseId ? inventory : [],
-    [inventory, loadedFranchiseId, selectedFranchiseId],
-  );
-  const visibleInventory = useMemo(() => {
-    const normalizedSearch = search.trim().toLowerCase();
-    return currentInventory.filter((item) => {
-      const product = productsById.get(item.productId);
-      const variant = product?.variants.find((candidate) => candidate.id === item.variantId);
-      return !normalizedSearch || [
-        item.productId,
-        item.variantId,
-        product?.name,
-        product?.productType,
-        variant?.size,
-        variant?.sku,
-      ].some((value) => value?.toLowerCase().includes(normalizedSearch));
-    });
-  },
-  [currentInventory, productsById, search],
-  );
+  const currentInventory = inventoryTable.items;
+  const visibleInventory = currentInventory;
 
   const openAdjustment = (record: Inventory) => {
     setRecordToAdjust(record);
@@ -255,9 +233,6 @@ export default function InventoryAdminTab({
               sx={{ minWidth: { sm: 220 } }}
               slotProps={{ input: { startAdornment: <SearchRoundedIcon fontSize="small" sx={{ mr: 1, color: "#788397" }} /> } }}
             />
-            <Typography sx={{ fontSize: 13, color: "#788397" }}>
-              {visibleInventory.length} of {currentInventory.length}
-            </Typography>
           </Stack>
         </Stack>
         <Divider sx={{ mb: 1.5 }} />
@@ -265,17 +240,16 @@ export default function InventoryAdminTab({
           <Typography sx={{ color: "#788397", py: 2 }}>
             Create a franchise before managing inventory.
           </Typography>
-        ) : selectedFranchiseId !== loadedFranchiseId ? (
+        ) : inventoryTable.isLoading && currentInventory.length === 0 ? (
           <Typography sx={{ color: "#788397", py: 2 }}>Loading inventory…</Typography>
-        ) : currentInventory.length === 0 ? (
+        ) : currentInventory.length === 0 && !inventoryTable.isLoading ? (
           <Typography sx={{ color: "#788397", py: 2 }}>
-            No inventory records found for this franchise.
-          </Typography>
-        ) : visibleInventory.length === 0 ? (
-          <Typography sx={{ color: "#788397", py: 3, textAlign: "center" }}>
-            No inventory records match your search.
+            {appliedSearch
+              ? "No inventory records match your search."
+              : "No inventory records found for this franchise."}
           </Typography>
         ) : (
+          <>
           <TableContainer sx={{ overflowX: "auto", border: "1px solid #E8ECF3", borderRadius: 2 }}>
             <Table
               size="small"
@@ -342,6 +316,16 @@ export default function InventoryAdminTab({
               </TableBody>
             </Table>
           </TableContainer>
+          <AdminTablePagination
+            page={inventoryTable.page}
+            pageSize={inventoryTable.pageSize}
+            itemCount={visibleInventory.length}
+            hasNextPage={inventoryTable.hasNextPage}
+            isLoading={inventoryTable.isLoading}
+            onPageChange={inventoryTable.changePage}
+            onPageSizeChange={inventoryTable.changePageSize}
+          />
+          </>
         )}
       </Box>
 

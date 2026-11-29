@@ -43,6 +43,15 @@ public sealed class GetCustomerOrdersQueryTests
             handler.Handle(new GetAdminOrdersQuery(20, null, null, null, null, "sideways")));
     }
 
+    [Fact]
+    public async Task AdminHandler_ShouldRejectPageSizeAboveFifty()
+    {
+        var handler = new GetAdminOrdersQueryHandler(null!);
+
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() =>
+            handler.Handle(new GetAdminOrdersQuery(51, null, null, null)));
+    }
+
     private sealed class FakeOrderRepository : IOrderRepository
     {
         public int PageSize { get; private set; }

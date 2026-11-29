@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import type { FormEvent } from "react";
 import {
   Box,
@@ -33,11 +33,13 @@ import SearchRoundedIcon from "@mui/icons-material/SearchRounded";
 import {
   createProduct,
   deactivateProduct,
-  getAllAdminProducts,
+  getAdminProducts,
   updateProduct,
 } from "./adminApi";
 import type { Franchise, Product, ProductVariant } from "./adminApi";
 import type { AdminTabProps } from "./adminTabTypes";
+import AdminTablePagination from "./AdminTablePagination";
+import useAdminCursorTable from "./useAdminCursorTable";
 
 interface ProductVariantForm {
   id: string;
@@ -86,8 +88,8 @@ export default function ProductsAdminTab({
   runAction,
   setError,
 }: ProductsAdminTabProps) {
-  const [products, setProducts] = useState<Product[]>([]);
   const [search, setSearch] = useState("");
+  const [appliedSearch, setAppliedSearch] = useState("");
   const [franchiseFilterId, setFranchiseFilterId] = useState("");
   const [statusFilter, setStatusFilter] = useState<"all" | "active" | "inactive">("all");
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
@@ -103,23 +105,13 @@ export default function ProductsAdminTab({
   const [isActive, setIsActive] = useState(true);
   const [variants, setVariants] = useState<ProductVariantForm[]>([]);
 
-  const loadProducts = async () => setProducts(await getAllAdminProducts());
-
   useEffect(() => {
-    let isCurrent = true;
-    void getAllAdminProducts()
-      .then((items) => {
-        if (isCurrent) setProducts(items);
-      })
-      .catch((loadError: unknown) => {
-        if (isCurrent)
-          setError(loadError instanceof Error ? loadError.message : "Unable to load products.");
-      });
-
-    return () => {
-      isCurrent = false;
-    };
-  }, [setError]);
+    const timer = window.setTimeout(
+      () => setAppliedSearch(search.trim()),
+      300,
+    );
+    return () => window.clearTimeout(timer);
+  }, [search]);
 
   const activeFranchises = useMemo(
     () => franchises.filter((franchise) => franchise.isActive),
@@ -135,30 +127,18 @@ export default function ProductsAdminTab({
     [activeFranchises, franchiseFilterId],
   );
 
-  const visibleProducts = useMemo(() => {
-    const normalizedSearch = search.trim().toLowerCase();
-    return products.filter((product) => {
-      const franchiseName =
-        franchises.find((franchise) => franchise.id === product.franchiseId)?.name ?? "";
-      const matchesSearch =
-        !normalizedSearch ||
-        product.name.toLowerCase().includes(normalizedSearch) ||
-        product.productType.toLowerCase().includes(normalizedSearch) ||
-        franchiseName.toLowerCase().includes(normalizedSearch) ||
-        product.variants.some((variant) =>
-          variant.sku.toLowerCase().includes(normalizedSearch),
-        );
-      const matchesStatus =
-        statusFilter === "all" ||
-        (statusFilter === "active" && product.isActive) ||
-        (statusFilter === "inactive" && !product.isActive);
-      const matchesFranchise =
-        !selectedFranchiseId ||
-        selectedFranchiseId === "all" ||
-        product.franchiseId === selectedFranchiseId;
-      return matchesFranchise && matchesSearch && matchesStatus;
-    });
-  }, [franchises, products, search, selectedFranchiseId, statusFilter]);
+  const fetchProductPage = useCallback(
+    (pageSize: number, continuationToken: string | null) =>
+      getAdminProducts(pageSize, continuationToken, {
+        search: appliedSearch,
+        franchiseId: selectedFranchiseId === "all" ? undefined : selectedFranchiseId,
+        isActive: statusFilter === "all" ? null : statusFilter === "active",
+      }),
+    [appliedSearch, selectedFranchiseId, statusFilter],
+  );
+  const productTable = useAdminCursorTable(fetchProductPage, setError);
+  const visibleProducts = productTable.items;
+  const loadProducts = async () => productTable.refresh();
 
   const availableProductTypes =
     editingProduct &&
@@ -330,7 +310,7 @@ export default function ProductsAdminTab({
             </TextField>
             <TextField
               label="Search products"
-              placeholder="Name, type, franchise or SKU"
+              placeholder="Name, type or SKU"
               value={search}
               onChange={(event) => setSearch(event.target.value)}
               size="small"
@@ -355,9 +335,6 @@ export default function ProductsAdminTab({
               <MenuItem value="active">Active</MenuItem>
               <MenuItem value="inactive">Inactive</MenuItem>
             </TextField>
-            <Typography sx={{ fontSize: 13, color: "#788397" }}>
-              {visibleProducts.length} of {products.length}
-            </Typography>
             <Tooltip title="Create product">
               <IconButton
                 aria-label="Create product"
@@ -376,13 +353,10 @@ export default function ProductsAdminTab({
           </Stack>
         </Stack>
         <Divider sx={{ mb: 1.5 }} />
-        {products.length === 0 ? (
+        {visibleProducts.length === 0 && !productTable.isLoading ? (
           <Typography sx={{ color: "#788397", py: 2 }}>No products found.</Typography>
-        ) : visibleProducts.length === 0 ? (
-          <Typography sx={{ color: "#788397", py: 3, textAlign: "center" }}>
-            No products match the selected franchise and filters.
-          </Typography>
         ) : (
+          <>
           <TableContainer sx={{ overflowX: "auto", border: "1px solid #E8ECF3", borderRadius: 2 }}>
             <Table
               size="small"
@@ -478,6 +452,16 @@ export default function ProductsAdminTab({
               </TableBody>
             </Table>
           </TableContainer>
+          <AdminTablePagination
+            page={productTable.page}
+            pageSize={productTable.pageSize}
+            itemCount={visibleProducts.length}
+            hasNextPage={productTable.hasNextPage}
+            isLoading={productTable.isLoading}
+            onPageChange={productTable.changePage}
+            onPageSizeChange={productTable.changePageSize}
+          />
+          </>
         )}
       </Box>
 

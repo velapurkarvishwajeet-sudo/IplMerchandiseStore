@@ -191,7 +191,7 @@ public sealed class InventoryRepository : IInventoryRepository
                 matchingVariants.Contains(item.VariantId));
         }
 
-        using var iterator = query.OrderBy(item => item.ProductId).ThenBy(item => item.VariantId).ToFeedIterator();
+        using var iterator = query.OrderBy(item => item.ProductId).ToFeedIterator();
         if (!iterator.HasMoreResults)
             return new CursorListingPage<InventoryItem>([], null);
 

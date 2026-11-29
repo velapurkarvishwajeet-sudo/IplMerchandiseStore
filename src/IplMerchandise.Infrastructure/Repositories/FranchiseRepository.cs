@@ -192,7 +192,7 @@ public sealed class FranchiseRepository : IFranchiseRepository
                 franchise.Code.ToLower().Contains(normalizedSearch));
         }
 
-        using var iterator = query.OrderBy(franchise => franchise.Name).ThenBy(franchise => franchise.Id).ToFeedIterator();
+        using var iterator = query.OrderBy(franchise => franchise.Name).ToFeedIterator();
         if (!iterator.HasMoreResults)
             return new CursorListingPage<Franchise>([], null);
 

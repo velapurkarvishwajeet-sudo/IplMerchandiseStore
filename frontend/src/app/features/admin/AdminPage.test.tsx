@@ -11,8 +11,11 @@ const adminApi = vi.hoisted(() => ({
   deactivateFranchise: vi.fn(),
   deactivateProduct: vi.fn(),
   deactivateShippingRate: vi.fn(),
+  getAdminFranchisePage: vi.fn(),
+  getAdminInventoryPage: vi.fn(),
   getAdminOrders: vi.fn(),
   getAdminProducts: vi.fn(),
+  getAdminShippingRatesPage: vi.fn(),
   getAllAdminProducts: vi.fn(),
   getFranchises: vi.fn(),
   getInventory: vi.fn(),
@@ -123,17 +126,39 @@ afterEach(cleanup);
 beforeEach(() => {
   vi.clearAllMocks();
   adminApi.getFranchises.mockResolvedValue(franchises);
-  adminApi.getAdminProducts.mockResolvedValue({
-    items: products,
+  adminApi.getAdminFranchisePage.mockImplementation((options = {}) => ({
+    items: franchises.filter((franchise) =>
+      (!options.search ||
+        franchise.name.toLowerCase().includes(options.search.toLowerCase()) ||
+        franchise.code.toLowerCase().includes(options.search.toLowerCase())) &&
+      (options.isActive === undefined || options.isActive === null ||
+        franchise.isActive === options.isActive)),
     continuationToken: null,
-  });
+  }));
+  adminApi.getAdminProducts.mockImplementation((_pageSize, _token, filters = {}) => ({
+    items: products.filter((product) =>
+      (!filters.franchiseId || product.franchiseId === filters.franchiseId) &&
+      (filters.isActive === undefined || filters.isActive === null ||
+        product.isActive === filters.isActive) &&
+      (!filters.search ||
+        product.name.toLowerCase().includes(filters.search.toLowerCase()) ||
+        product.productType.toLowerCase().includes(filters.search.toLowerCase()) ||
+        product.variants.some((variant) => variant.sku.toLowerCase().includes(filters.search!.toLowerCase())))),
+    continuationToken: null,
+  }));
   adminApi.getAllAdminProducts.mockResolvedValue(products);
   adminApi.getAdminOrders.mockResolvedValue({
     items: orders,
     continuationToken: null,
   });
-  adminApi.getInventory.mockResolvedValue(inventory);
-  adminApi.getShippingRates.mockResolvedValue(shippingRates);
+  adminApi.getAdminInventoryPage.mockResolvedValue({
+    items: inventory,
+    continuationToken: null,
+  });
+  adminApi.getAdminShippingRatesPage.mockResolvedValue({
+    items: shippingRates,
+    continuationToken: null,
+  });
   adminApi.updateFranchise.mockResolvedValue(franchises[0]);
   adminApi.deactivateFranchise.mockResolvedValue(undefined);
   adminApi.updateProduct.mockResolvedValue(products[0]);
@@ -261,7 +286,10 @@ describe("AdminPage franchise management", () => {
 
   it("preserves a legacy product type when editing", async () => {
     const legacyProduct = { ...products[0], name: "Legacy Scarf", productType: "Scarf" };
-    adminApi.getAllAdminProducts.mockResolvedValue([legacyProduct]);
+    adminApi.getAdminProducts.mockResolvedValue({
+      items: [legacyProduct],
+      continuationToken: null,
+    });
     render(<AdminPage />);
 
     fireEvent.click(await screen.findByRole("tab", { name: "Products" }));
@@ -311,6 +339,11 @@ describe("AdminPage franchise management", () => {
       secondActiveProduct,
       archivedProduct,
     ]);
+    adminApi.getAdminProducts.mockImplementation((_pageSize, _token, filters = {}) => ({
+      items: [products[0], secondActiveProduct, archivedProduct]
+        .filter((product) => !filters.franchiseId || product.franchiseId === filters.franchiseId),
+      continuationToken: null,
+    }));
     render(<AdminPage />);
 
     fireEvent.click(await screen.findByRole("tab", { name: "Products" }));
@@ -338,11 +371,12 @@ describe("AdminPage franchise management", () => {
     fireEvent.change(screen.getByRole("textbox", { name: "Search orders" }), {
       target: { value: "customer-1" },
     });
+
     fireEvent.click(screen.getByRole("button", { name: "Apply order filters" }));
 
     await waitFor(() => {
       expect(adminApi.getAdminOrders).toHaveBeenLastCalledWith({
-        pageSize: 20,
+        pageSize: 10,
         continuationToken: null,
         status: null,
         search: "customer-1",
@@ -355,10 +389,47 @@ describe("AdminPage franchise management", () => {
     fireEvent.click(await screen.findByRole("option", { name: "Processing" }));
     await waitFor(() => {
       expect(adminApi.getAdminOrders).toHaveBeenLastCalledWith({
-        pageSize: 20,
+        pageSize: 10,
         continuationToken: null,
         status: 2,
         search: "customer-1",
+        customer: "",
+        sortDirection: "desc",
+      });
+    });
+
+  });
+
+  it("uses the selected page size and cursor when navigating orders", async () => {
+    adminApi.getAdminOrders
+      .mockResolvedValueOnce({ items: orders, continuationToken: null })
+      .mockResolvedValueOnce({ items: orders, continuationToken: "cursor-next" })
+      .mockResolvedValue({ items: orders, continuationToken: null });
+    render(<AdminPage />);
+    fireEvent.click(await screen.findByRole("tab", { name: "Orders" }));
+    await screen.findByText("IPL-1001");
+
+    fireEvent.mouseDown(screen.getByRole("combobox", { name: "Rows per page" }));
+    fireEvent.click(await screen.findByRole("option", { name: "25" }));
+
+    await waitFor(() => {
+      expect(adminApi.getAdminOrders).toHaveBeenLastCalledWith({
+        pageSize: 25,
+        continuationToken: null,
+        status: null,
+        search: "",
+        customer: "",
+        sortDirection: "desc",
+      });
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Next page" }));
+    await waitFor(() => {
+      expect(adminApi.getAdminOrders).toHaveBeenLastCalledWith({
+        pageSize: 25,
+        continuationToken: "cursor-next",
+        status: null,
+        search: "",
         customer: "",
         sortDirection: "desc",
       });
@@ -378,7 +449,7 @@ describe("AdminPage franchise management", () => {
 
     await waitFor(() => {
       expect(adminApi.getAdminOrders).toHaveBeenLastCalledWith({
-        pageSize: 20,
+        pageSize: 10,
         continuationToken: null,
         status: null,
         search: "",
@@ -390,7 +461,7 @@ describe("AdminPage franchise management", () => {
     fireEvent.click(screen.getByRole("button", { name: "Placed" }));
     await waitFor(() => {
       expect(adminApi.getAdminOrders).toHaveBeenLastCalledWith({
-        pageSize: 20,
+        pageSize: 10,
         continuationToken: null,
         status: null,
         search: "",
@@ -401,14 +472,14 @@ describe("AdminPage franchise management", () => {
   });
 
   it("lists all franchises and saves edited details", async () => {
-    adminApi.getInventory.mockRejectedValue(
+    adminApi.getAdminInventoryPage.mockRejectedValue(
       new Error("A franchise ID is required for inventory queries."),
     );
     render(<AdminPage />);
 
     expect(await screen.findByText("Chennai Super Kings")).toBeTruthy();
     expect(screen.getByText("Archived Franchise")).toBeTruthy();
-    expect(adminApi.getInventory).not.toHaveBeenCalled();
+    expect(adminApi.getAdminInventoryPage).not.toHaveBeenCalled();
 
     fireEvent.click(
       screen.getByRole("button", { name: "Edit Chennai Super Kings" }),
@@ -468,9 +539,14 @@ describe("AdminPage franchise management", () => {
       { target: { value: "CSK" } },
     );
 
+    await waitFor(() => expect(adminApi.getAdminFranchisePage).toHaveBeenLastCalledWith({
+      pageSize: 10,
+      continuationToken: null,
+      search: "CSK",
+      isActive: null,
+    }));
     expect(screen.getByText("Chennai Super Kings")).toBeTruthy();
     expect(screen.queryByText("Archived Franchise")).toBeNull();
-    expect(screen.getByText("1 of 2")).toBeTruthy();
   });
 
   it("requires typing DELETE before deactivating a franchise", async () => {

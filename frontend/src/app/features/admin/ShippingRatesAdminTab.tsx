@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import {
   Box,
@@ -31,18 +31,20 @@ import SearchRoundedIcon from "@mui/icons-material/SearchRounded";
 import {
   createShippingRate,
   deactivateShippingRate,
-  getShippingRates,
+  getAdminShippingRatesPage,
   updateShippingRate,
 } from "./adminApi";
 import type { ShippingRate } from "./adminApi";
 import type { AdminTabProps } from "./adminTabTypes";
+import AdminTablePagination from "./AdminTablePagination";
+import useAdminCursorTable from "./useAdminCursorTable";
 
 export default function ShippingRatesAdminTab({
   runAction,
   setError,
 }: AdminTabProps) {
-  const [shippingRates, setShippingRates] = useState<ShippingRate[]>([]);
   const [search, setSearch] = useState("");
+  const [appliedSearch, setAppliedSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<"all" | "active" | "inactive">("all");
   const [editingRate, setEditingRate] = useState<ShippingRate | null>(null);
   const [isDialogOpen, setIsDialogOpen] = useState(false);
@@ -52,38 +54,27 @@ export default function ShippingRatesAdminTab({
   const [stateName, setStateName] = useState("");
   const [shippingCharge, setShippingCharge] = useState("99");
 
-  const loadShippingRates = async () => setShippingRates(await getShippingRates());
-
   useEffect(() => {
-    let isCurrent = true;
-    void getShippingRates()
-      .then((rates) => {
-        if (isCurrent) setShippingRates(rates);
-      })
-      .catch((loadError: unknown) => {
-        if (isCurrent)
-          setError(loadError instanceof Error ? loadError.message : "Unable to load shipping rates.");
-      });
+    const timer = window.setTimeout(
+      () => setAppliedSearch(search.trim()),
+      300,
+    );
+    return () => window.clearTimeout(timer);
+  }, [search]);
 
-    return () => {
-      isCurrent = false;
-    };
-  }, [setError]);
-
-  const visibleRates = useMemo(() => {
-    const normalizedSearch = search.trim().toLowerCase();
-    return shippingRates.filter((rate) => {
-      const matchesSearch =
-        !normalizedSearch ||
-        rate.stateCode.toLowerCase().includes(normalizedSearch) ||
-        (rate.stateName ?? "").toLowerCase().includes(normalizedSearch);
-      const matchesStatus =
-        statusFilter === "all" ||
-        (statusFilter === "active" && rate.isActive) ||
-        (statusFilter === "inactive" && !rate.isActive);
-      return matchesSearch && matchesStatus;
-    });
-  }, [search, shippingRates, statusFilter]);
+  const fetchShippingRatePage = useCallback(
+    (pageSize: number, continuationToken: string | null) =>
+      getAdminShippingRatesPage({
+        pageSize,
+        continuationToken,
+        search: appliedSearch,
+        isActive: statusFilter === "all" ? null : statusFilter === "active",
+      }),
+    [appliedSearch, statusFilter],
+  );
+  const shippingTable = useAdminCursorTable(fetchShippingRatePage, setError);
+  const visibleRates = shippingTable.items;
+  const loadShippingRates = async () => shippingTable.refresh();
 
   const openCreator = () => {
     setEditingRate(null);
@@ -201,9 +192,6 @@ export default function ShippingRatesAdminTab({
               <MenuItem value="active">Active</MenuItem>
               <MenuItem value="inactive">Inactive</MenuItem>
             </TextField>
-            <Typography sx={{ fontSize: 13, color: "#788397" }}>
-              {visibleRates.length} of {shippingRates.length}
-            </Typography>
             <Tooltip title="Add shipping rate">
               <IconButton
                 aria-label="Add shipping rate"
@@ -222,13 +210,10 @@ export default function ShippingRatesAdminTab({
           </Stack>
         </Stack>
         <Divider sx={{ mb: 1.5 }} />
-        {shippingRates.length === 0 ? (
+        {visibleRates.length === 0 && !shippingTable.isLoading ? (
           <Typography sx={{ color: "#788397", py: 2 }}>No shipping rates found.</Typography>
-        ) : visibleRates.length === 0 ? (
-          <Typography sx={{ color: "#788397", py: 3, textAlign: "center" }}>
-            No shipping rates match your search and status filters.
-          </Typography>
         ) : (
+          <>
           <TableContainer sx={{ overflowX: "auto", border: "1px solid #E8ECF3", borderRadius: 2 }}>
             <Table
               size="small"
@@ -322,6 +307,16 @@ export default function ShippingRatesAdminTab({
               </TableBody>
             </Table>
           </TableContainer>
+          <AdminTablePagination
+            page={shippingTable.page}
+            pageSize={shippingTable.pageSize}
+            itemCount={visibleRates.length}
+            hasNextPage={shippingTable.hasNextPage}
+            isLoading={shippingTable.isLoading}
+            onPageChange={shippingTable.changePage}
+            onPageSizeChange={shippingTable.changePageSize}
+          />
+          </>
         )}
       </Box>
 

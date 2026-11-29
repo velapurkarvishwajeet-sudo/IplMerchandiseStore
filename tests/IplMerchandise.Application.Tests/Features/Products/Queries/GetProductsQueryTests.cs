@@ -92,6 +92,31 @@ public sealed class GetProductsQueryTests
             () => handler.Handle(null!));
     }
 
+    [Fact]
+    public async Task HandleAdminPage_ShouldForwardFiltersAndPageSize()
+    {
+        var repository = new FakeProductRepository([]);
+        var handler = new GetProductsQueryHandler(repository);
+
+        await handler.HandleAdminPage(25, "cursor", "jersey", "Jersey", "MI", true);
+
+        Assert.Equal(25, repository.AdminPageSize);
+        Assert.Equal("cursor", repository.AdminContinuationToken);
+        Assert.Equal("jersey", repository.AdminSearch);
+        Assert.Equal("Jersey", repository.AdminProductType);
+        Assert.Equal("MI", repository.AdminFranchiseId);
+        Assert.True(repository.AdminIsActive);
+    }
+
+    [Fact]
+    public async Task HandleAdminPage_ShouldRejectPageSizeAboveFifty()
+    {
+        var handler = new GetProductsQueryHandler(new FakeProductRepository([]));
+
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() =>
+            handler.HandleAdminPage(51, null, null, null, null, null));
+    }
+
     private static Product CreateProduct(
         string id,
         string name,
@@ -121,6 +146,12 @@ public sealed class GetProductsQueryTests
         public bool ReceivedActiveOnly { get; private set; }
 
         public CancellationToken ReceivedCancellationToken { get; private set; }
+        public int AdminPageSize { get; private set; }
+        public string? AdminContinuationToken { get; private set; }
+        public string? AdminSearch { get; private set; }
+        public string? AdminProductType { get; private set; }
+        public string? AdminFranchiseId { get; private set; }
+        public bool? AdminIsActive { get; private set; }
 
         public FakeProductRepository(IReadOnlyList<Product> products)
         {
@@ -183,6 +214,24 @@ public sealed class GetProductsQueryTests
             var items = filtered.Skip(offset).Take(pageSize).ToArray();
             var nextOffset = offset + items.Length;
             return Task.FromResult(new ProductListingPage(items, nextOffset < filtered.Length ? nextOffset.ToString() : null));
+        }
+
+        public Task<ProductListingPage> GetAdminPageAsync(
+            int pageSize,
+            string? continuationToken,
+            string? search,
+            string? productType,
+            string? franchiseId,
+            bool? isActive,
+            CancellationToken cancellationToken = default)
+        {
+            AdminPageSize = pageSize;
+            AdminContinuationToken = continuationToken;
+            AdminSearch = search;
+            AdminProductType = productType;
+            AdminFranchiseId = franchiseId;
+            AdminIsActive = isActive;
+            return Task.FromResult(new ProductListingPage([], null));
         }
     }
 }

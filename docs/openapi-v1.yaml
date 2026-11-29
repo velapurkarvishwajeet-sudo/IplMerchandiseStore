@@ -57,6 +57,24 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/Problem' }
         '409': { $ref: '#/components/responses/Problem' }
+  /api/v1/products/admin:
+    get:
+      operationId: listAdminProductsV1
+      summary: List a page of products for the Admin table
+      description: Requires the Admin role. Search, status, product type and franchise filters are applied before paging; reuse the opaque continuation token with the same filters and page size.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: pageSize, in: query, description: Defaults to 10; maximum is 50., schema: { type: integer, minimum: 1, maximum: 50, default: 10 } }
+        - { name: continuationToken, in: query, description: Opaque cursor for the next page. Do not construct or modify it., schema: { type: string, maxLength: 8192 } }
+        - { name: search, in: query, description: Case-insensitive partial match against product name, type, variant SKU or size., schema: { type: string, maxLength: 100 } }
+        - { name: productType, in: query, description: Case-insensitive product type filter., schema: { type: string } }
+        - { name: franchiseId, in: query, description: Optional franchise filter., schema: { type: string } }
+        - { name: isActive, in: query, description: Filter by active status; omit to include both., schema: { type: boolean } }
+      responses:
+        '200': { description: Filtered page of products, content: { application/json: { schema: { $ref: '#/components/schemas/ProductListingResponse' } } } }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
   /api/v1/products/{franchiseId}/{productId}/price:
     put:
       operationId: updateProductPriceV1
@@ -355,6 +373,31 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '409': { $ref: '#/components/responses/Problem' }
+  /api/v1/Franchises/admin/page:
+    get:
+      operationId: listAdminFranchisePageV1
+      summary: List a page of franchises for the Admin table
+      description: Requires the Admin role. Existing Admin franchise array routes remain available; this route applies search and status filters before paging.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: pageSize, in: query, schema: { type: integer, minimum: 1, maximum: 50, default: 10 } }
+        - { name: continuationToken, in: query, description: Opaque continuation cursor; reuse with the same filters and page size., schema: { type: string, maxLength: 8192 } }
+        - { name: search, in: query, description: Case-insensitive partial match against franchise name or code., schema: { type: string, maxLength: 100 } }
+        - { name: isActive, in: query, description: Filter by active status; omit to include both., schema: { type: boolean } }
+      responses:
+        '200':
+          description: Filtered page of franchises
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, continuationToken]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/FranchiseResponse' } }
+                  continuationToken: { type: string, nullable: true }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
   /api/v1/customers/me:
     get:
       operationId: getMyCustomerProfileV1
@@ -447,6 +490,31 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '409': { $ref: '#/components/responses/Problem' }
+  /api/v1/shipping-rates/admin/page:
+    get:
+      operationId: listAdminShippingRatesPageV1
+      summary: List a page of shipping rates for the Admin table
+      description: Requires the Admin role. The public shipping-rate array endpoint remains unchanged.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: pageSize, in: query, schema: { type: integer, minimum: 1, maximum: 50, default: 10 } }
+        - { name: continuationToken, in: query, description: Opaque cursor; reuse with the same filters and page size., schema: { type: string, maxLength: 128 } }
+        - { name: search, in: query, description: Case-insensitive partial match against state name or code., schema: { type: string, maxLength: 100 } }
+        - { name: isActive, in: query, description: Filter by active status; omit to include both., schema: { type: boolean } }
+      responses:
+        '200':
+          description: Filtered page of shipping rates
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, continuationToken]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/ShippingRateResponse' } }
+                  continuationToken: { type: string, nullable: true }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
   /api/v1/shipping-rates/{stateCode}:
     get:
       operationId: getShippingRateV1
@@ -490,6 +558,31 @@ paths:
         '400': { $ref: '#/components/responses/Problem' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+  /api/v1/inventory/admin/page:
+    get:
+      operationId: listAdminInventoryPageV1
+      summary: List a page of inventory for the Admin table
+      description: Requires the Admin role. Search includes product names, product types, variant sizes/SKUs, and product or variant IDs; filters are applied before paging. The existing inventory array route remains unchanged.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: franchiseId, in: query, required: true, schema: { type: string, minLength: 1 } }
+        - { name: pageSize, in: query, schema: { type: integer, minimum: 1, maximum: 50, default: 10 } }
+        - { name: continuationToken, in: query, description: Opaque Cosmos cursor; reuse unchanged with the same franchise, search and page size., schema: { type: string, maxLength: 8192 } }
+        - { name: search, in: query, description: Case-insensitive partial match against inventory and product/variant metadata., schema: { type: string, maxLength: 100 } }
+      responses:
+        '200':
+          description: Filtered page of inventory
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, continuationToken]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/InventoryResponse' } }
+                  continuationToken: { type: string, nullable: true }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
   /api/v1/admin/orders:
     get:
       operationId: listOrdersForAdminV1
@@ -497,7 +590,7 @@ paths:
       description: Requires the Admin role. Orders are stably ordered by placed date and ID; the continuation token must be reused with the same status, search, customer and sortDirection filters.
       security: [{ bearerAuth: [] }]
       parameters:
-        - { name: pageSize, in: query, description: Defaults to 20; hard maximum is 100., schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+        - { name: pageSize, in: query, description: Defaults to 10; hard maximum is 50., schema: { type: integer, minimum: 1, maximum: 50, default: 10 } }
         - { name: continuationToken, in: query, description: Opaque Cosmos cursor. Reuse unchanged with all filters and sortDirection., schema: { type: string, maxLength: 8192 } }
         - { name: status, in: query, description: Filter by numeric order status., schema: { type: integer, enum: [0, 1, 2, 3, 4, 5, 6] } }
         - { name: search, in: query, description: Case-insensitive partial match against order ID, order number or customer ID., schema: { type: string, maxLength: 100 } }

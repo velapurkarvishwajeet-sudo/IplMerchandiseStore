@@ -41,6 +41,7 @@ import ReceiptLongRoundedIcon from "@mui/icons-material/ReceiptLongRounded";
 import {
   createFranchise,
   deactivateFranchise,
+  getAdminFranchisePage,
   getFranchises,
   updateFranchise,
 } from "./adminApi";
@@ -50,6 +51,8 @@ import InventoryAdminTab from "./InventoryAdminTab";
 import OrdersAdminTab from "./OrdersAdminTab";
 import ProductsAdminTab from "./ProductsAdminTab";
 import ShippingRatesAdminTab from "./ShippingRatesAdminTab";
+import AdminTablePagination from "./AdminTablePagination";
+import useAdminCursorTable from "./useAdminCursorTable";
 
 export default function AdminPage() {
   const [tab, setTab] = useState(0);
@@ -67,12 +70,37 @@ export default function AdminPage() {
     useState<Franchise | null>(null);
   const [deleteConfirmationText, setDeleteConfirmationText] = useState("");
   const [franchiseSearch, setFranchiseSearch] = useState("");
+  const [appliedFranchiseSearch, setAppliedFranchiseSearch] = useState("");
   const [franchiseStatusFilter, setFranchiseStatusFilter] =
     useState<"all" | "active" | "inactive">("all");
 
+  useEffect(() => {
+    const timer = window.setTimeout(
+      () => setAppliedFranchiseSearch(franchiseSearch.trim()),
+      300,
+    );
+    return () => window.clearTimeout(timer);
+  }, [franchiseSearch]);
+
+  const fetchFranchisePage = useCallback(
+    (pageSize: number, continuationToken: string | null) =>
+      getAdminFranchisePage({
+        pageSize,
+        continuationToken,
+        search: appliedFranchiseSearch,
+        isActive: franchiseStatusFilter === "all"
+          ? null
+          : franchiseStatusFilter === "active",
+      }),
+    [appliedFranchiseSearch, franchiseStatusFilter],
+  );
+  const franchiseTable = useAdminCursorTable(fetchFranchisePage, setError);
+  const refreshFranchisePage = franchiseTable.refresh;
+
   const loadFranchises = useCallback(async () => {
     setFranchises(await getFranchises());
-  }, []);
+    await refreshFranchisePage();
+  }, [refreshFranchisePage]);
 
   useEffect(() => {
     let isCurrent = true;
@@ -196,19 +224,7 @@ export default function AdminPage() {
     );
   };
 
-  const normalizedFranchiseSearch = franchiseSearch.trim().toLowerCase();
-  const visibleFranchises = franchises.filter((franchise) => {
-    const matchesSearch =
-      !normalizedFranchiseSearch ||
-      franchise.name.toLowerCase().includes(normalizedFranchiseSearch) ||
-      franchise.code.toLowerCase().includes(normalizedFranchiseSearch);
-    const matchesStatus =
-      franchiseStatusFilter === "all" ||
-      (franchiseStatusFilter === "active" && franchise.isActive) ||
-      (franchiseStatusFilter === "inactive" && !franchise.isActive);
-
-    return matchesSearch && matchesStatus;
-  });
+  const visibleFranchises = franchiseTable.items;
 
   return (
     <Box sx={{ backgroundColor: "#F6F7F9", minHeight: "70vh" }}>
@@ -314,9 +330,6 @@ export default function AdminPage() {
                   <MenuItem value="active">Active</MenuItem>
                   <MenuItem value="inactive">Inactive</MenuItem>
                 </TextField>
-                <Typography sx={{ fontSize: 13, color: "#788397" }}>
-                  {visibleFranchises.length} of {franchises.length}
-                </Typography>
                 <Tooltip title="Create franchise">
                   <IconButton
                     aria-label="Create franchise"
@@ -340,15 +353,14 @@ export default function AdminPage() {
               </Stack>
             </Stack>
             <Divider sx={{ mb: 1.5 }} />
-            {franchises.length === 0 ? (
+            {visibleFranchises.length === 0 && !franchiseTable.isLoading ? (
               <Typography sx={{ color: "#788397", py: 2 }}>
-                No franchises found.
-              </Typography>
-            ) : visibleFranchises.length === 0 ? (
-              <Typography sx={{ color: "#788397", py: 3, textAlign: "center" }}>
-                No franchises match your search and status filters.
+                {appliedFranchiseSearch || franchiseStatusFilter !== "all"
+                  ? "No franchises match your search and status filters."
+                  : "No franchises found."}
               </Typography>
             ) : (
+              <>
               <TableContainer
                 sx={{
                   overflowX: "auto",
@@ -490,6 +502,16 @@ export default function AdminPage() {
                   </TableBody>
                 </Table>
               </TableContainer>
+              <AdminTablePagination
+                page={franchiseTable.page}
+                pageSize={franchiseTable.pageSize}
+                itemCount={visibleFranchises.length}
+                hasNextPage={franchiseTable.hasNextPage}
+                isLoading={franchiseTable.isLoading}
+                onPageChange={franchiseTable.changePage}
+                onPageSizeChange={franchiseTable.changePageSize}
+              />
+              </>
             )}
           </Box>
         )}

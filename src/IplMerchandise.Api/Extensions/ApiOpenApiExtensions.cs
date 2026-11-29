@@ -132,7 +132,11 @@ public static class ApiOpenApiExtensions
         }
     }
 
-    private static void SetPageSize(OpenApiOperation operation, IOpenApiParameter parameter)
+    private static void SetPageSize(
+        OpenApiOperation operation,
+        IOpenApiParameter parameter,
+        int defaultPageSize = 20,
+        int maximumPageSize = 100)
     {
         var index = operation.Parameters.IndexOf(parameter);
         if (index >= 0)
@@ -142,13 +146,13 @@ public static class ApiOpenApiExtensions
                 Name = parameter.Name,
                 In = parameter.In,
                 Required = false,
-                Description = "Defaults to 20; allowed range is 1–100.",
+                Description = $"Defaults to {defaultPageSize}; allowed range is 1–{maximumPageSize}.",
                 Schema = new OpenApiSchema
                 {
                     Type = JsonSchemaType.Integer,
                     Minimum = "1",
-                    Maximum = "100",
-                    Default = System.Text.Json.Nodes.JsonValue.Create(20)
+                    Maximum = maximumPageSize.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                    Default = System.Text.Json.Nodes.JsonValue.Create(defaultPageSize)
                 }
             };
         }
@@ -226,6 +230,24 @@ public static class ApiOpenApiExtensions
                     ? "Required on v1. If a body idempotencyKey is also supplied, it must match exactly or checkout returns 400."
                     : "Legacy compatibility: supply the key in this header or the request body; at least one source is required, and if both are sent they must match exactly.";
             operation.Description = $"{operation.Description}{Environment.NewLine}{Environment.NewLine}The server recalculates current prices and stock and never trusts client-submitted prices. acceptedSubtotal may be omitted or null while current prices match the cart's saved price snapshots; if the current subtotal differs, provide the exact server-calculated current subtotal as customer acknowledgement. Missing acknowledgement or any supplied amount that does not match returns 409 without creating an order. After a client timeout, retry with the same key and exact payload. Completed checkout retries return the original order; a concurrent Processing request or different payload returns 409. Idempotency records carry a seven-day expiry timestamp, but automatic TTL cleanup is not configured, so keys must not be reused.";
+        }
+
+        var isAdminTableListing =
+            path.EndsWith("/admin/page", StringComparison.OrdinalIgnoreCase) ||
+            path.Equals("api/products/admin", StringComparison.OrdinalIgnoreCase) ||
+            path.Equals("api/v1/products/admin", StringComparison.OrdinalIgnoreCase) ||
+            path.Equals("api/admin/orders", StringComparison.OrdinalIgnoreCase) ||
+            path.Equals("api/v1/admin/orders", StringComparison.OrdinalIgnoreCase);
+        if (isAdminTableListing)
+        {
+            var pageSize = operation.Parameters?.FirstOrDefault(parameter =>
+                parameter.Name.Equals("pageSize", StringComparison.OrdinalIgnoreCase));
+            if (pageSize is not null)
+                SetPageSize(operation, pageSize, defaultPageSize: 10, maximumPageSize: 50);
+            var token = operation.Parameters?.FirstOrDefault(parameter =>
+                parameter.Name.Equals("continuationToken", StringComparison.OrdinalIgnoreCase));
+            if (token is not null)
+                token.Description = "Opaque cursor for the next Admin table page. Reuse unchanged with the same filters and page size; do not construct or modify it.";
         }
 
         if (string.Equals(actionName, "GetMyOrders", StringComparison.Ordinal))

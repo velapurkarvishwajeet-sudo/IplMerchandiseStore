@@ -26,9 +26,7 @@ export default function AdminTablePagination({
     <Stack
       direction="row"
       spacing={1}
-      alignItems="center"
-      justifyContent="flex-end"
-      sx={{ mt: 1.5 }}
+      sx={{ alignItems: "center", justifyContent: "flex-end", mt: 1.5 }}
     >
       <Typography variant="body2" color="text.secondary">
         Rows per page
@@ -36,9 +34,9 @@ export default function AdminTablePagination({
       <TextField
         select
         size="small"
+        label="Rows per page"
         value={pageSize}
         onChange={(event) => onPageSizeChange(Number(event.target.value))}
-        inputProps={{ "aria-label": "Rows per page" }}
         sx={{ width: 82 }}
       >
         {[10, 25, 50].map((size) => (

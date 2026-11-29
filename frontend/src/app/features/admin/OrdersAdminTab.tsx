@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useState } from "react";
 import type { FormEvent } from "react";
 import {
   Box,
@@ -35,6 +35,8 @@ import {
 } from "./adminApi";
 import type { AdminOrder } from "./adminApi";
 import type { AdminTabProps } from "./adminTabTypes";
+import AdminTablePagination from "./AdminTablePagination";
+import useAdminCursorTable from "./useAdminCursorTable";
 
 const orderStatuses = [
   "Pending",
@@ -73,96 +75,45 @@ export default function OrdersAdminTab({
   runAction,
   setError,
 }: OrdersAdminTabProps) {
-  const [orders, setOrders] = useState<AdminOrder[]>([]);
-  const [continuationToken, setContinuationToken] = useState<string | null>(null);
+  const [appliedSearch, setAppliedSearch] = useState("");
+  const [appliedCustomerFilter, setAppliedCustomerFilter] = useState("");
   const [search, setSearch] = useState("");
   const [customerFilter, setCustomerFilter] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
   const [sortDirection, setSortDirection] = useState<"asc" | "desc">("desc");
-  const [isLoading, setIsLoading] = useState(false);
   const [selectedOrder, setSelectedOrder] = useState<AdminOrder | null>(null);
   const [orderToUpdate, setOrderToUpdate] = useState<AdminOrder | null>(null);
   const [nextStatus, setNextStatus] = useState("");
-  const latestRequestId = useRef(0);
-
-  const loadOrders = async (
-    reset = true,
-    searchQuery = search,
-    selectedStatus = statusFilter,
-    selectedCustomer = customerFilter,
-    selectedSortDirection = sortDirection,
-  ) => {
-    const requestId = ++latestRequestId.current;
-    setIsLoading(true);
-    setError("");
-    if (reset) {
-      setOrders([]);
-      setContinuationToken(null);
-    }
-
-    try {
-      const page = await getAdminOrders({
-        pageSize: 20,
-        continuationToken: reset ? null : continuationToken,
-        status: selectedStatus === "all" ? null : Number(selectedStatus),
-        search: searchQuery,
-        customer: selectedCustomer,
-        sortDirection: selectedSortDirection,
-      });
-      if (requestId !== latestRequestId.current) return;
-      setOrders((current) => reset ? page.items : [...current, ...page.items]);
-      setContinuationToken(page.continuationToken);
-    } finally {
-      if (requestId === latestRequestId.current) setIsLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    const requestId = ++latestRequestId.current;
-    let isCurrent = true;
-    void getAdminOrders({
-      pageSize: 20,
-      continuationToken: null,
-      status: null,
-      search: "",
-      customer: "",
-      sortDirection: "desc",
-    })
-      .then((page) => {
-        if (!isCurrent || requestId !== latestRequestId.current) return;
-        setOrders(page.items);
-        setContinuationToken(page.continuationToken);
-      })
-      .catch((loadError: unknown) => {
-        if (isCurrent && requestId === latestRequestId.current)
-          setError(loadError instanceof Error ? loadError.message : "Unable to load orders.");
-      });
-
-    return () => {
-      isCurrent = false;
-    };
-  }, [setError]);
+  const fetchOrderPage = useCallback(
+    (pageSize: number, continuationToken: string | null) =>
+      getAdminOrders({
+        pageSize,
+        continuationToken,
+        status: statusFilter === "all" ? null : Number(statusFilter),
+        search: appliedSearch,
+        customer: appliedCustomerFilter,
+        sortDirection,
+      }),
+    [appliedCustomerFilter, appliedSearch, sortDirection, statusFilter],
+  );
+  const orderTable = useAdminCursorTable(fetchOrderPage, setError);
+  const orders = orderTable.items;
+  const isLoading = orderTable.isLoading;
+  const loadOrders = async () => orderTable.refresh();
 
   const applyFilters = (event?: FormEvent) => {
     event?.preventDefault();
-    void loadOrders(true).catch((loadError: unknown) =>
-      setError(loadError instanceof Error ? loadError.message : "Unable to load orders."),
-    );
+    setAppliedSearch(search.trim());
+    setAppliedCustomerFilter(customerFilter.trim());
   };
 
   const changeStatusFilter = (nextStatus: string) => {
     setStatusFilter(nextStatus);
-    void loadOrders(true, search, nextStatus, customerFilter, sortDirection).catch((loadError: unknown) =>
-      setError(loadError instanceof Error ? loadError.message : "Unable to filter orders."),
-    );
   };
 
   const changePlacedSort = () => {
     const nextDirection = sortDirection === "desc" ? "asc" : "desc";
     setSortDirection(nextDirection);
-    void loadOrders(true, search, statusFilter, customerFilter, nextDirection).catch((loadError: unknown) =>
-      setError(loadError instanceof Error ? loadError.message : "Unable to sort orders."),
-    );
   };
 
   const openStatusEditor = (order: AdminOrder) => {
@@ -180,7 +131,7 @@ export default function OrdersAdminTab({
         setOrderToUpdate(null);
       },
       "Order status updated.",
-      () => loadOrders(true),
+      () => loadOrders(),
     );
   };
 
@@ -188,7 +139,7 @@ export default function OrdersAdminTab({
     void runAction(
       () => reconcileCheckouts(),
       "Checkout reconciliation completed.",
-      () => loadOrders(true),
+      () => loadOrders(),
     );
   };
 
@@ -196,7 +147,7 @@ export default function OrdersAdminTab({
     void runAction(
       () => updateOrderStatus(order.customerId, order.id, order.status),
       "Shipment inventory reconciled.",
-      () => loadOrders(true),
+      () => loadOrders(),
     );
   };
 
@@ -410,17 +361,15 @@ export default function OrdersAdminTab({
                 </TableBody>
               </Table>
             </TableContainer>
-            {continuationToken && (
-              <Stack sx={{ alignItems: "center", mt: 2 }}>
-                <Button
-                  onClick={() => void loadOrders(false).catch((loadError: unknown) =>
-                    setError(loadError instanceof Error ? loadError.message : "Unable to load more orders."))}
-                  disabled={isLoading}
-                >
-                  {isLoading ? "Loading…" : "Load more"}
-                </Button>
-              </Stack>
-            )}
+            <AdminTablePagination
+              page={orderTable.page}
+              pageSize={orderTable.pageSize}
+              itemCount={orders.length}
+              hasNextPage={orderTable.hasNextPage}
+              isLoading={isLoading}
+              onPageChange={orderTable.changePage}
+              onPageSizeChange={orderTable.changePageSize}
+            />
           </>
         )}
       </Box>

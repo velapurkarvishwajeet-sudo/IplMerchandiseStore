@@ -138,7 +138,7 @@ public sealed class ApiSurfaceTests
     [Fact]
     public async Task InventoryAdjustment_ShouldRejectMissingIfMatch()
     {
-        var controller = new InventoryController(null!, null!);
+        var controller = new InventoryController(null!, null!, null!);
         var result = await controller.AdjustStock(
             new AdjustInventoryStockRequest { OnHandQuantity = 0 },
             null,
@@ -177,6 +177,24 @@ public sealed class ApiSurfaceTests
         var authorize = Assert.Single(createMethod.GetCustomAttributes(typeof(AuthorizeAttribute), true)
             .Cast<AuthorizeAttribute>());
 
+        Assert.Equal("Admin", authorize.Roles);
+    }
+
+    [Theory]
+    [InlineData(typeof(FranchisesController), "GetAdminPage")]
+    [InlineData(typeof(ProductsController), "GetAllForAdmin")]
+    [InlineData(typeof(InventoryController), "GetAdminPage")]
+    [InlineData(typeof(ShippingRatesController), "GetAdminPage")]
+    [InlineData(typeof(OrderFulfilmentController), "GetAllForAdmin")]
+    public void AdminTableListings_ShouldDefaultToTenRowsAndRequireAdminRole(Type controllerType, string methodName)
+    {
+        var method = controllerType.GetMethod(methodName)!;
+        var pageSize = Assert.Single(method.GetParameters(), parameter => parameter.Name == "pageSize");
+        var authorize = method.DeclaringType == typeof(OrderFulfilmentController)
+            ? Assert.Single(method.DeclaringType.GetCustomAttributes(typeof(AuthorizeAttribute), true).Cast<AuthorizeAttribute>())
+            : Assert.Single(method.GetCustomAttributes(typeof(AuthorizeAttribute), true).Cast<AuthorizeAttribute>());
+
+        Assert.Equal(10, pageSize.DefaultValue);
         Assert.Equal("Admin", authorize.Roles);
     }
 }

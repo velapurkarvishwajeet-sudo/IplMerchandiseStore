@@ -14,6 +14,11 @@ GET {{IplMerchandise.Api_HostAddress}}/api/v1/Franchises/admin
 Authorization: Bearer {{adminToken}}
 Accept: application/json
 
+### List a page of franchises for the Admin table
+GET {{IplMerchandise.Api_HostAddress}}/api/v1/Franchises/admin/page?pageSize=10&isActive=true
+Authorization: Bearer {{adminToken}}
+Accept: application/json
+
 ### Create a franchise
 POST {{IplMerchandise.Api_HostAddress}}/api/v1/Franchises
 Authorization: Bearer {{adminToken}}
@@ -45,7 +50,17 @@ DELETE {{IplMerchandise.Api_HostAddress}}/api/v1/Franchises/{{franchiseId}}
 Authorization: Bearer {{adminToken}}
 
 ### List all products for an administrator
-GET {{IplMerchandise.Api_HostAddress}}/api/v1/products/admin?pageSize=50
+GET {{IplMerchandise.Api_HostAddress}}/api/v1/products/admin?pageSize=10&isActive=true
+Authorization: Bearer {{adminToken}}
+Accept: application/json
+
+### List a page of inventory for an Admin table
+GET {{IplMerchandise.Api_HostAddress}}/api/v1/inventory/admin/page?franchiseId={{franchiseId}}&pageSize=10
+Authorization: Bearer {{adminToken}}
+Accept: application/json
+
+### List a page of shipping rates for an Admin table
+GET {{IplMerchandise.Api_HostAddress}}/api/v1/shipping-rates/admin/page?pageSize=10&isActive=true
 Authorization: Bearer {{adminToken}}
 Accept: application/json
 
@@ -79,6 +94,6 @@ Authorization: Bearer {{adminToken}}
 If-Match: "{{productETag}}"
 
 ### List orders for an administrator
-GET {{IplMerchandise.Api_HostAddress}}/api/v1/admin/orders?pageSize=50
+GET {{IplMerchandise.Api_HostAddress}}/api/v1/admin/orders?pageSize=10
 Authorization: Bearer {{adminToken}}
 Accept: application/json

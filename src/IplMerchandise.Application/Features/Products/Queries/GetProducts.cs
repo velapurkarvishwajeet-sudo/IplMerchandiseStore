@@ -70,6 +70,12 @@ public sealed class GetProductsQueryHandler
     {
         if (pageSize is < 1 or > 50)
             throw new ArgumentOutOfRangeException(nameof(pageSize), "Page size must be between 1 and 50.");
+        if (continuationToken?.Length > 8192)
+            throw new ArgumentException("The continuation token exceeds the supported length.", nameof(continuationToken));
+        if (search?.Length > 100)
+            throw new ArgumentException("Search cannot exceed 100 characters.", nameof(search));
+        if (productType?.Length > 100)
+            throw new ArgumentException("Product type cannot exceed 100 characters.", nameof(productType));
 
         return _productRepository.GetAdminPageAsync(
             pageSize,
