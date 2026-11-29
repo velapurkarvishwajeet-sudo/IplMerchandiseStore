@@ -72,5 +72,24 @@ public sealed class ProductVariant
     {
         IsActive = false;
     }
+
+    /// <summary>
+    /// Updates the variant's catalogue fields.
+    /// </summary>
+    public void UpdateDetails(
+        string sku,
+        string? size,
+        int? editionSize,
+        bool isActive)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(sku);
+        if (editionSize.HasValue && editionSize.Value <= 0)
+            throw new ArgumentOutOfRangeException(nameof(editionSize), "Edition size must be greater than zero.");
+
+        SKU = sku.Trim();
+        Size = string.IsNullOrWhiteSpace(size) ? null : size.Trim();
+        EditionSize = editionSize;
+        IsActive = isActive;
+    }
 }
 

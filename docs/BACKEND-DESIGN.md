@@ -1,11 +1,82 @@
 # Backend design and operational assumptions
 
+## System architecture
+
+The API is the composition root. Application use cases depend on persistence abstractions; Infrastructure implements those abstractions with Cosmos DB and Identity SQL Server adapters.
+
+```mermaid
+flowchart LR
+    Client["React storefront / API clients"] -->|"HTTPS · JSON · JWT"| Api["ASP.NET Core API"]
+    Api --> Application["Application use cases<br/>commands, queries, validation"]
+    Api --> Infrastructure["Infrastructure adapters<br/>DI composition, persistence"]
+    Application --> Domain["Domain model<br/>entities, invariants, lifecycle"]
+    Application --> Ports["Application persistence ports"]
+    Infrastructure -.->|"implements"| Ports
+    Infrastructure --> Cosmos[("Azure Cosmos DB for NoSQL")]
+    Infrastructure --> Sql[("SQL Server<br/>ASP.NET Core Identity")]
+```
+
+The Domain project has no project dependencies. Application references Domain, Infrastructure references Application and Domain, and API references Application and Infrastructure. Controllers translate HTTP requests and authenticated claims into application calls; business rules and persistence work remain outside the controllers.
+
+## Checkout workflow
+
+Cart additions do not reserve stock. Checkout revalidates the cart against current catalogue and inventory data, then uses durable reservations to coordinate the cross-franchise order. This is a recoverable workflow rather than a distributed transaction.
+
+```mermaid
+sequenceDiagram
+    actor Customer
+    participant API as Orders API
+    participant Handler as Checkout handler
+    participant Lock as Customer cart lock
+    participant Data as Customer, cart, catalogue, shipping
+    participant Idem as Idempotency records
+    participant Stock as Inventory reservations
+    participant Orders as Orders container
+    participant Worker as Checkout recovery worker
+
+    Customer->>API: POST /api/v1/orders/checkout<br/>JWT + Idempotency-Key
+    API->>Handler: customer claim + checkout request
+    Handler->>Lock: acquire customer lock
+    Handler->>Idem: lookup key and request fingerprint
+    alt previously completed request
+        Idem-->>Handler: completed order reference
+        Handler->>Orders: load existing order
+        Orders-->>Handler: existing order
+        Handler-->>API: original order and totals
+        API-->>Customer: return original order
+    else new or retryable request
+        Handler->>Data: load customer, cart, current products and shipping rate
+        Handler->>Handler: validate ownership, availability, stock and accepted subtotal
+        Handler->>Idem: persist Processing record
+        loop each order line
+            Handler->>Stock: conditionally reserve sellable quantity
+        end
+        Handler->>Orders: persist Confirmed order
+        loop each reservation
+            Handler->>Stock: commit reservation<br/>decrease on-hand and reserved quantities
+        end
+        Handler->>Data: clear and save cart
+        Handler->>Idem: mark checkout Completed
+        Handler-->>API: order and totals
+        API-->>Customer: return order and totals
+    end
+    opt durable checkout is incomplete
+        Worker->>Idem: load incomplete checkout records
+        Worker->>Stock: commit or release active reservations
+    end
+    Note over Handler,Stock: A reservation failure releases earlier reservations.
+```
+
+The workflow holds the customer cart lock across checkout and persists an idempotency record so a repeated request can return the original order. Reservation writes use conditional Cosmos updates; competing checkouts cannot both consume the same sellable units. If a failure leaves durable state incomplete, the hosted reconciliation worker retries the appropriate commit or release action.
+
 ## API compatibility and contracts
 
 The API exposes versioned `/api/v1` routes alongside the existing `/api` routes. Existing clients can continue calling their current paths. New catalogue clients should use `GET /api/v1/products`, which returns `{ "items": [], "continuationToken": null }`; the legacy products path retains its array body and also returns `X-Next-Continuation-Token` when another page exists. Product-list page sizes are bounded to 1–100, defaulting to 20. Pass the returned opaque Cosmos continuation token back unchanged. Do not construct cursors or change filters between pages. Search is case-insensitive partial product-name matching; product type and franchise filters can be combined.
 
 The versioned API uses RFC Problem Details for validation and expected business failures: 400 for invalid input, 404 for missing resources, 409 for business conflicts, and 412 for stale conditional writes. Empty authorization and missing-resource responses are also represented as Problem Details. The checked-in `docs/openapi-v1.yaml` covers every versioned controller route, including JWT bearer security and public operations; it is copied to the API output and served as `/openapi/v1.yaml` in Development. Use this canonical YAML for client generation. The framework-generated `/openapi/v1.json` remains available as a supplementary runtime view and adds JWT security metadata, but it does not encode every application-specific conditional rule. Additive response fields, including stock availability and lowercase `etag`, do not remove legacy fields. Legacy product and order list responses remain arrays.
-Checkout and cart mutation request IDs are supplied in the `Idempotency-Key` header on v1; older legacy checkout clients may continue sending the body key. If both checkout keys are present they must match. Order IDs and user-friendly order numbers are server-created. Customer ownership derives from authenticated identity claims, never a caller-provided customer ID. Versioned order history uses continuation-token paging with newest-first `CreatedAtUtc`/ID ordering and optional inclusive UTC date bounds; legacy order listing remains an unpaged array for compatibility.
+Checkout and cart mutation request IDs are supplied in the `Idempotency-Key` header on v1; older legacy checkout clients may continue sending the body key. If both checkout keys are present they must match. Order IDs and user-friendly order numbers are server-created. New order numbers use the `IPL-YYYYMMDD-` prefix plus 10 uppercase alphanumeric characters; existing orders retain their original numbers. Customer ownership derives from authenticated identity claims, never a caller-provided customer ID. Versioned order history uses continuation-token paging with newest-first `CreatedAtUtc`/ID ordering and optional inclusive UTC date bounds; legacy order listing remains an unpaged array for compatibility.
+
+The Admin order listing supports case-insensitive partial customer-name or customer-ID filtering and stable placed-date sorting (`sortDirection=asc|desc`, default `desc`). Customer filter, status, search, sort direction and page size must remain unchanged while following a continuation token.
 
 ## Persistence and concurrency
 
@@ -34,3 +105,21 @@ Payment remains Cash on Delivery only. COD payment status stays pending until an
 - Reservation audit writes also occur after the same-partition reservation batch. Operational reconciliation is required if those audit writes fail.
 - A two-minute recovery grace period avoids reconciling normal in-flight checkouts, but very long-running checkout requests may still overlap recovery; production deployments should add an explicit lease/heartbeat before increasing request duration.
 - Indian state/UT shipping rates remain flat-rate records. Current seeded values are bootstrap data, not a shipping-provider integration.
+
+## Cosmos containers and partition boundaries
+
+| Container | Partition key | Primary responsibility |
+|---|---|---|
+| `Franchises` | `/id` | Franchise catalogue records |
+| `Products` | `/franchiseId` | Franchise products and SKU registrations |
+| `Inventory` | `/franchiseId` | On-hand and reserved quantities |
+| `InventoryAudits` | `/franchiseId` | Stock adjustment and reservation audit records |
+| `PriceAudits` | `/franchiseId` | Immutable product price history |
+| `Customers` | `/id` | Customer profile and delivery addresses |
+| `Carts` | `/customerId` | Customer cart and mutation metadata |
+| `CartMutationLocks` | `/customerId` | Expiring cart/checkout mutation locks |
+| `Orders` | `/customerId` | Customer orders and status history |
+| `ShippingRates` | `/stateCode` | Active flat-rate shipping by destination |
+| `IdempotencyRecords` | `/customerId` | Durable request deduplication and recovery state |
+
+ASP.NET Core Identity users, roles and credentials are stored in SQL Server through EF Core. Cosmos partitioning keeps common customer or franchise operations within a partition; checkout across franchises still requires the compensating workflow shown above.

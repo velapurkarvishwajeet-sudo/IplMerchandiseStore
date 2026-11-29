@@ -41,3 +41,70 @@ public sealed class GetInventoryQueryHandler
             cancellationToken);
     }
 }
+
+/// <summary>Handles paged administrative inventory retrieval.</summary>
+public sealed class GetAdminInventoryPageQueryHandler(
+    IInventoryRepository inventoryRepository,
+    IProductRepository productRepository)
+{
+    /// <summary>Retrieves a filtered inventory page for one franchise.</summary>
+    public async Task<CursorListingPage<InventoryItem>> Handle(
+        string franchiseId,
+        int pageSize,
+        string? continuationToken,
+        string? search,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(franchiseId);
+        if (pageSize is < 1 or > 50)
+            throw new ArgumentOutOfRangeException(nameof(pageSize), "Page size must be between 1 and 50.");
+        if (continuationToken?.Length > 8192)
+            throw new ArgumentException("The continuation token exceeds the supported length.", nameof(continuationToken));
+
+        IReadOnlyCollection<string> matchingProductIds = [];
+        IReadOnlyCollection<string> matchingVariantIds = [];
+        if (!string.IsNullOrWhiteSpace(search))
+        {
+            var normalizedSearch = search.Trim();
+            var products = await productRepository.GetByFranchiseAsync(
+                franchiseId,
+                activeOnly: false,
+                cancellationToken);
+
+            var productIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var variantIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var product in products)
+            {
+                if (Contains(product.Name, normalizedSearch) ||
+                    Contains(product.ProductType, normalizedSearch))
+                {
+                    productIds.Add(product.Id);
+                }
+
+                foreach (var variant in product.Variants)
+                {
+                    if (Contains(variant.SKU, normalizedSearch) ||
+                        Contains(variant.Size, normalizedSearch))
+                    {
+                        variantIds.Add(variant.Id);
+                    }
+                }
+            }
+
+            matchingProductIds = productIds.ToArray();
+            matchingVariantIds = variantIds.ToArray();
+        }
+
+        return await inventoryRepository.GetByFranchisePageAsync(
+            franchiseId,
+            pageSize,
+            continuationToken,
+            search,
+            matchingProductIds,
+            matchingVariantIds,
+            cancellationToken);
+    }
+
+    private static bool Contains(string? value, string search) =>
+        value?.Contains(search, StringComparison.OrdinalIgnoreCase) == true;
+}

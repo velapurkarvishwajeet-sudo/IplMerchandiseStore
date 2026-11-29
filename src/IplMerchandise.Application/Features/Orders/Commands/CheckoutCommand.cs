@@ -16,6 +16,7 @@ public sealed class CheckoutCommandHandler
 {
     private readonly ICustomerRepository _customerRepository;
     private readonly ICartRepository _cartRepository;
+    private readonly ICartMutationLock _cartMutationLock;
     private readonly IProductRepository _productRepository;
     private readonly IInventoryRepository _inventoryRepository;
     private readonly IInventoryReservationRepository _reservationRepository;
@@ -24,10 +25,11 @@ public sealed class CheckoutCommandHandler
     private readonly IIdempotencyRepository _idempotencyRepository;
 
     /// <summary>Initializes the checkout coordinator.</summary>
-    public CheckoutCommandHandler(ICustomerRepository customerRepository, ICartRepository cartRepository, IProductRepository productRepository, IInventoryRepository inventoryRepository, IInventoryReservationRepository reservationRepository, IShippingRateRepository shippingRateRepository, IOrderRepository orderRepository, IIdempotencyRepository idempotencyRepository)
+    public CheckoutCommandHandler(ICustomerRepository customerRepository, ICartRepository cartRepository, ICartMutationLock cartMutationLock, IProductRepository productRepository, IInventoryRepository inventoryRepository, IInventoryReservationRepository reservationRepository, IShippingRateRepository shippingRateRepository, IOrderRepository orderRepository, IIdempotencyRepository idempotencyRepository)
     {
         _customerRepository = customerRepository;
         _cartRepository = cartRepository;
+        _cartMutationLock = cartMutationLock;
         _productRepository = productRepository;
         _inventoryRepository = inventoryRepository;
         _reservationRepository = reservationRepository;
@@ -50,6 +52,9 @@ public sealed class CheckoutCommandHandler
             (command.AcceptedSubtotal.HasValue && decimal.Round(command.AcceptedSubtotal.Value, 2) != command.AcceptedSubtotal.Value))
             throw new ArgumentOutOfRangeException(nameof(command.AcceptedSubtotal));
 
+        await using var mutationLock = await _cartMutationLock.AcquireAsync(
+            command.CustomerId,
+            cancellationToken);
         var fingerprint = CreateFingerprint(command);
         var existing = await _idempotencyRepository.GetAsync(command.CustomerId, command.IdempotencyKey, cancellationToken);
         if (existing is not null)
@@ -118,7 +123,8 @@ public sealed class CheckoutCommandHandler
         if (command.AcceptedSubtotal.HasValue && command.AcceptedSubtotal.Value != currentSubtotal)
             throw new InvalidOperationException("The cart price changed. Review the current total and confirm it before checkout.");
 
-        var order = new Order(command.CustomerId, $"IPL-{DateTime.UtcNow:yyyyMMdd}-{Guid.NewGuid():N}".ToUpperInvariant(), orderItems, shippingAddress, shippingRate.ShippingCharge);
+        var orderNumber = CreateOrderNumber();
+        var order = new Order(command.CustomerId, orderNumber, orderItems, shippingAddress, shippingRate.ShippingCharge);
         var idempotency = existing ?? new IdempotencyRecord(command.CustomerId, command.IdempotencyKey, fingerprint, TimeSpan.FromDays(7));
         if (existing is null)
         {
@@ -193,5 +199,15 @@ public sealed class CheckoutCommandHandler
     {
         var bytes = SHA256.HashData(Encoding.UTF8.GetBytes($"{command.CustomerId}|{command.AddressId}|{command.AcceptedSubtotal?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "legacy"}"));
         return Convert.ToHexString(bytes).ToLowerInvariant();
+    }
+
+    private static string CreateOrderNumber()
+    {
+        const string alphabet = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+        var suffix = new char[10];
+        for (var index = 0; index < suffix.Length; index++)
+            suffix[index] = alphabet[RandomNumberGenerator.GetInt32(alphabet.Length)];
+
+        return $"IPL-{DateTime.UtcNow:yyyyMMdd}-{new string(suffix)}";
     }
 }

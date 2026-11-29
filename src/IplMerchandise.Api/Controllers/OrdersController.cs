@@ -59,7 +59,7 @@ public sealed class OrdersController : ControllerBase
             var customer = await GetCustomerAsync(cancellationToken);
             if (customer is null) return NotFound(new ProblemDetails { Title = "Customer profile not found", Status = 404 });
             var result = await _checkoutHandler.Handle(new CheckoutCommand(customer.Id, key, request.AddressId, request.AcceptedSubtotal), cancellationToken);
-            return StatusCode(StatusCodes.Status201Created, Map(result.Order));
+            return StatusCode(StatusCodes.Status201Created, OrderResponseMapper.Map(result.Order));
         }
         catch (ArgumentException ex) { return BadRequest(new ProblemDetails { Title = "Invalid checkout request", Detail = ex.Message, Status = 400 }); }
         catch (KeyNotFoundException ex) { return NotFound(new ProblemDetails { Title = "Checkout reference not found", Detail = ex.Message, Status = 404 }); }
@@ -88,7 +88,7 @@ public sealed class OrdersController : ControllerBase
         if (!isVersioned && !pageSize.HasValue && string.IsNullOrWhiteSpace(continuationToken) && !fromUtc.HasValue && !toUtc.HasValue)
         {
             var legacyOrders = await _listHandler.Handle(new GetCustomerOrdersQuery(customer.Id), cancellationToken);
-            return Ok(legacyOrders.Select(Map).ToList());
+            return Ok(legacyOrders.Select(OrderResponseMapper.Map).ToList());
         }
 
         if (continuationToken?.Length > 8192)
@@ -96,7 +96,7 @@ public sealed class OrdersController : ControllerBase
         try
         {
             var page = await _listHandler.HandlePage(customer.Id, pageSize ?? 20, continuationToken, fromUtc, toUtc, cancellationToken);
-            var responseItems = page.Items.Select(Map).ToList();
+            var responseItems = page.Items.Select(OrderResponseMapper.Map).ToList();
             if (!string.IsNullOrEmpty(page.ContinuationToken))
                 Response.Headers.Append("X-Next-Continuation-Token", page.ContinuationToken);
             return isVersioned
@@ -121,7 +121,9 @@ public sealed class OrdersController : ControllerBase
         var customer = await GetCustomerAsync(cancellationToken);
         if (customer is null) return NotFound(new ProblemDetails { Title = "Customer profile not found", Status = 404 });
         var order = await _getHandler.Handle(new GetOrderByIdQuery(customer.Id, orderId), cancellationToken);
-        return order is null ? NotFound(new ProblemDetails { Title = "Order not found", Status = 404 }) : Ok(Map(order));
+        return order is null
+            ? NotFound(new ProblemDetails { Title = "Order not found", Status = 404 })
+            : Ok(OrderResponseMapper.Map(order));
     }
 
     /// <summary>Cancels an eligible owned order.</summary>
@@ -152,9 +154,4 @@ public sealed class OrdersController : ControllerBase
         return await _customerHandler.Handle(new GetCustomerByIdentityUserIdQuery(identityUserId), cancellationToken);
     }
 
-    private static OrderResponse Map(Order order) => new(order.Id, order.OrderNumber, order.CustomerId,
-        [.. order.Items.Select(item => new OrderItemResponse(item.Id, item.FranchiseId, item.ProductId, item.ProductName, item.VariantId, item.SKU, item.Size, item.Quantity, item.UnitPrice, item.TotalPrice))],
-        new OrderShippingAddressResponse(order.ShippingAddress.RecipientName, order.ShippingAddress.PhoneNumber, order.ShippingAddress.AddressLine1, order.ShippingAddress.AddressLine2, order.ShippingAddress.City, order.ShippingAddress.StateCode, order.ShippingAddress.PostalCode, order.ShippingAddress.Country),
-        order.Status, order.PaymentMethod, order.PaymentStatus, order.Subtotal, order.ShippingCharge, order.GrandTotal, order.TotalQuantity, order.CreatedAtUtc, order.UpdatedAtUtc,
-        [.. order.StatusHistory.OrderBy(item => item.ChangedAtUtc).Select(item => new OrderStatusHistoryResponse(item.Id, item.PreviousStatus, item.NewStatus, item.Remarks, item.ChangedAtUtc))]);
 }

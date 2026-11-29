@@ -7,7 +7,9 @@ namespace IplMerchandise.Application.Features.Orders.Commands;
 public sealed record UpdateOrderStatusCommand(string CustomerId, string OrderId, OrderStatus NewStatus);
 
 /// <summary>Handles administrative order lifecycle transitions.</summary>
-public sealed class UpdateOrderStatusCommandHandler(IOrderRepository orderRepository)
+public sealed class UpdateOrderStatusCommandHandler(
+    IOrderRepository orderRepository,
+    IInventoryReservationRepository reservationRepository)
 {
     /// <summary>Applies a lifecycle transition and persists status history.</summary>
     public async Task Handle(UpdateOrderStatusCommand command, CancellationToken cancellationToken = default)
@@ -18,17 +20,35 @@ public sealed class UpdateOrderStatusCommandHandler(IOrderRepository orderReposi
         var order = await orderRepository.GetByIdAsync(command.CustomerId, command.OrderId, cancellationToken)
             ?? throw new KeyNotFoundException("Order was not found.");
 
-        switch (command.NewStatus)
+        var isShipmentStatus = command.NewStatus is OrderStatus.Shipped or OrderStatus.Delivered;
+        var alreadyAtRequestedShipmentStatus =
+            isShipmentStatus && order.Status == command.NewStatus;
+
+        if (!alreadyAtRequestedShipmentStatus)
         {
-            case OrderStatus.Confirmed: order.Confirm(); break;
-            case OrderStatus.Processing: order.StartProcessing(); break;
-            case OrderStatus.Packed: order.MarkAsPacked(); break;
-            case OrderStatus.Shipped: order.Ship(); break;
-            case OrderStatus.Delivered: order.Deliver(); break;
-            default: throw new InvalidOperationException("The requested status is not an administrative fulfilment transition.");
+            switch (command.NewStatus)
+            {
+                case OrderStatus.Confirmed: order.Confirm(); break;
+                case OrderStatus.Processing: order.StartProcessing(); break;
+                case OrderStatus.Packed: order.MarkAsPacked(); break;
+                case OrderStatus.Shipped: order.Ship(); break;
+                case OrderStatus.Delivered: order.Deliver(); break;
+                default: throw new InvalidOperationException("The requested status is not an administrative fulfilment transition.");
+            }
         }
 
-        await orderRepository.SaveAsync(order, order.StatusHistory, cancellationToken);
+        if (isShipmentStatus)
+        {
+            var reservations = await reservationRepository.GetByOrderIdAsync(order.Id, cancellationToken);
+            foreach (var reservation in reservations.Where(
+                         item => item.Status is InventoryReservationStatus.Reserved or InventoryReservationStatus.Committed))
+            {
+                await reservationRepository.CommitAsync(reservation, cancellationToken);
+            }
+        }
+
+        if (!alreadyAtRequestedShipmentStatus)
+            await orderRepository.SaveAsync(order, order.StatusHistory, cancellationToken);
     }
 }
 

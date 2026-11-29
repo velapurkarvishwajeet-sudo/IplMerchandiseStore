@@ -127,6 +127,13 @@ public sealed class InventoryReservationRepositoryTests : IDisposable
             Assert.Equal(0, restored.ReservedQuantity);
             Assert.Equal(InventoryReservationStatus.Restocked,
                 (await reservationRepository.GetByIdAsync(franchiseId, reservation.Id))!.Status);
+            var cancellationAudit = await auditContainer.ReadItemAsync<Dictionary<string, object>>(
+                $"{reservation.Id}-order-cancellation",
+                new PartitionKey(franchiseId));
+            Assert.Equal(0, Convert.ToInt32(cancellationAudit.Resource["previousQuantity"]));
+            Assert.Equal(1, Convert.ToInt32(cancellationAudit.Resource["newQuantity"]));
+            Assert.Equal((int)InventoryChangeReason.OrderCancellation,
+                Convert.ToInt32(cancellationAudit.Resource["changeReason"]));
         }
         finally
         {
@@ -136,6 +143,7 @@ public sealed class InventoryReservationRepositoryTests : IDisposable
                 await DeleteIfPresent(auditContainer, $"{reservation.Id}-reserve", franchiseId);
                 await DeleteIfPresent(auditContainer, $"{reservation.Id}-commit", franchiseId);
                 await DeleteIfPresent(auditContainer, $"{reservation.Id}-restock", franchiseId);
+                await DeleteIfPresent(auditContainer, $"{reservation.Id}-order-cancellation", franchiseId);
             }
             await DeleteIfPresent(inventoryContainer, inventory.Id, franchiseId);
         }

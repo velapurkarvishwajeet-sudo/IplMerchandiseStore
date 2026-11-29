@@ -85,4 +85,35 @@ public sealed class Franchise
     {
         IsActive = false;
     }
+
+    /// <summary>
+    /// Updates the franchise's editable details and active status.
+    /// </summary>
+    public void UpdateDetails(
+        string name,
+        string code,
+        string? description,
+        string? logoUrl,
+        bool isActive)
+    {
+        if (string.IsNullOrWhiteSpace(name))
+            throw new ArgumentException("Franchise name is required.", nameof(name));
+
+        if (string.IsNullOrWhiteSpace(code))
+            throw new ArgumentException("Franchise code is required.", nameof(code));
+
+        Name = name.Trim();
+        Code = code.Trim().ToUpperInvariant();
+        Description = string.IsNullOrWhiteSpace(description)
+            ? null
+            : description.Trim();
+        LogoUrl = string.IsNullOrWhiteSpace(logoUrl)
+            ? null
+            : logoUrl.Trim();
+
+        if (isActive)
+            Activate();
+        else
+            Deactivate();
+    }
 }

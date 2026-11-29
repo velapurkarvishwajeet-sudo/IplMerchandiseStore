@@ -13,15 +13,19 @@ public sealed record ClearCartCommand(string CustomerId, string? RequestId = nul
 public sealed class ClearCartCommandHandler
 {
     private readonly ICartRepository _cartRepository;
+    private readonly ICartMutationLock _cartMutationLock;
 
     /// <summary>
     /// Initializes a new instance of the ClearCartCommandHandler.
     /// </summary>
     public ClearCartCommandHandler(
-        ICartRepository cartRepository)
+        ICartRepository cartRepository,
+        ICartMutationLock cartMutationLock)
     {
         ArgumentNullException.ThrowIfNull(cartRepository);
+        ArgumentNullException.ThrowIfNull(cartMutationLock);
         _cartRepository = cartRepository;
+        _cartMutationLock = cartMutationLock;
     }
 
     /// <summary>
@@ -34,6 +38,9 @@ public sealed class ClearCartCommandHandler
         ArgumentNullException.ThrowIfNull(command);
         ArgumentException.ThrowIfNullOrWhiteSpace(command.CustomerId);
 
+        await using var mutationLock = await _cartMutationLock.AcquireAsync(
+            command.CustomerId,
+            cancellationToken);
         var cart = await _cartRepository.GetByCustomerIdAsync(
             command.CustomerId,
             cancellationToken);
@@ -45,7 +52,7 @@ public sealed class ClearCartCommandHandler
         if (!string.IsNullOrWhiteSpace(command.RequestId) && cart.HasMutation(command.RequestId, fingerprint))
             return;
         if (command.ExpectedETag is not null &&
-            !string.Equals(cart.ETag, command.ExpectedETag, StringComparison.Ordinal))
+            !CartETag.Matches(cart.ETag, command.ExpectedETag))
             throw new StaleWriteException("The cart ETag is stale; reload the cart before retrying.");
 
         cart.Clear();

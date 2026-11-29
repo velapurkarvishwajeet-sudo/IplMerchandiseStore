@@ -2,6 +2,7 @@
 using IplMerchandise.Application.Abstractions.Persistence;
 using IplMerchandise.Application.Features.Cart.Commands;
 using IplMerchandise.Application.Features.Cart.Queries;
+using IplMerchandise.Application.Tests.Fakes;
 using IplMerchandise.Domain.Entities;
 using CartEntity = IplMerchandise.Domain.Entities.Cart;
 
@@ -30,6 +31,18 @@ public sealed class CartApplicationTests
     }
 
     [Fact]
+    public async Task AddItem_ShouldAcquireAndReleaseCustomerCartLock()
+    {
+        var mutationLock = new FakeCartMutationLock();
+        var handler = CreateAddCartItemHandler(cartMutationLock: mutationLock);
+
+        await handler.Handle(CreateAddCommand());
+
+        Assert.Equal(["CUSTOMER-001"], mutationLock.AcquiredCustomers);
+        Assert.Equal(1, mutationLock.ReleaseCount);
+    }
+
+    [Fact]
     public async Task AddItem_Should_UpdateExistingCart_WhenCustomerAlreadyHasCart()
     {
         var existingCart = new CartEntity("CUSTOMER-001");
@@ -42,6 +55,25 @@ public sealed class CartApplicationTests
         Assert.Null(cartRepository.AddedCart);
         Assert.Same(existingCart, cartRepository.SavedCart);
         Assert.Single(existingCart.Items);
+    }
+
+    [Fact]
+    public async Task AddItem_Should_MatchQuotedPersistedETag()
+    {
+        var existingCart = CartEntity.Restore(
+            "CART-1",
+            "CUSTOMER-001",
+            DateTime.UtcNow,
+            DateTime.UtcNow,
+            [],
+            "\"etag-current\"");
+        var repository = new FakeCartRepository(existingCart);
+        var handler = CreateAddCartItemHandler(repository);
+
+        await handler.Handle(CreateAddCommand() with { ExpectedETag = "etag-current" });
+
+        Assert.Single(existingCart.Items);
+        Assert.Same(existingCart, repository.SavedCart);
     }
 
     [Fact]
@@ -177,6 +209,7 @@ public sealed class CartApplicationTests
 
         var handler = new AddCartItemCommandHandler(
             cartRepository,
+            new FakeCartMutationLock(),
             productRepository,
             inventoryRepository);
 
@@ -266,7 +299,7 @@ public sealed class CartApplicationTests
     {
         var cart = CreateCartWithItem();
         var repository = new FakeCartRepository(cart);
-        var handler = new RemoveCartItemCommandHandler(repository);
+        var handler = new RemoveCartItemCommandHandler(repository, new FakeCartMutationLock());
 
         await handler.Handle(
             new RemoveCartItemCommand(
@@ -281,7 +314,8 @@ public sealed class CartApplicationTests
     public async Task RemoveItem_Should_Reject_WhenCartDoesNotExist()
     {
         var handler = new RemoveCartItemCommandHandler(
-            new FakeCartRepository());
+            new FakeCartRepository(),
+            new FakeCartMutationLock());
 
         await Assert.ThrowsAsync<InvalidOperationException>(
             () => handler.Handle(
@@ -295,7 +329,8 @@ public sealed class CartApplicationTests
     {
         var cart = CreateCartWithItem();
         var handler = new RemoveCartItemCommandHandler(
-            new FakeCartRepository(cart));
+            new FakeCartRepository(cart),
+            new FakeCartMutationLock());
 
         await Assert.ThrowsAsync<KeyNotFoundException>(
             () => handler.Handle(
@@ -368,7 +403,7 @@ public sealed class CartApplicationTests
             10);
 
         var repository = new FakeCartRepository(cart);
-        var handler = new ClearCartCommandHandler(repository);
+        var handler = new ClearCartCommandHandler(repository, new FakeCartMutationLock());
 
         await handler.Handle(
             new ClearCartCommand("CUSTOMER-001"));
@@ -383,7 +418,8 @@ public sealed class CartApplicationTests
     public async Task ClearCart_Should_Reject_WhenCartDoesNotExist()
     {
         var handler = new ClearCartCommandHandler(
-            new FakeCartRepository());
+            new FakeCartRepository(),
+            new FakeCartMutationLock());
 
         await Assert.ThrowsAsync<InvalidOperationException>(
             () => handler.Handle(
@@ -394,6 +430,7 @@ public sealed class CartApplicationTests
     {
         return new UpdateCartItemQuantityCommandHandler(
             repository,
+            new FakeCartMutationLock(),
             new FakeProductRepository([CreateProduct()]),
             new FakeInventoryRepository(CreateInventory(availableQuantity)));
     }
@@ -403,10 +440,12 @@ public sealed class CartApplicationTests
      IReadOnlyList<Product>? products = null,
      InventoryItem? inventory = null,
      int availableQuantity = 100,
-     bool inventoryExists = true)
+     bool inventoryExists = true,
+     FakeCartMutationLock? cartMutationLock = null)
     {
         return new AddCartItemCommandHandler(
             cartRepository ?? new FakeCartRepository(),
+            cartMutationLock ?? new FakeCartMutationLock(),
             new FakeProductRepository(
                 products ?? [CreateProduct()]),
             new FakeInventoryRepository(

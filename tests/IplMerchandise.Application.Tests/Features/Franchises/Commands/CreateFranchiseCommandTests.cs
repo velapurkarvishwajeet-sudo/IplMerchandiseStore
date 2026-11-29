@@ -178,6 +178,18 @@ public sealed class CreateFranchiseCommandTests
             return Task.CompletedTask;
         }
 
+        public Task<bool> UpdateAsync(
+            Franchise franchise,
+            CancellationToken cancellationToken = default)
+        {
+            var existing = _franchises.FindIndex(item => item.Id == franchise.Id);
+            if (existing < 0)
+                return Task.FromResult(false);
+
+            _franchises[existing] = franchise;
+            return Task.FromResult(true);
+        }
+
         public Task<IReadOnlyList<Franchise>> GetAllAsync(
             bool activeOnly = false,
             CancellationToken cancellationToken = default)

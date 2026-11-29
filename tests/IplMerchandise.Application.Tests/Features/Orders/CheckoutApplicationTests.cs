@@ -1,5 +1,6 @@
 using IplMerchandise.Application.Abstractions.Persistence;
 using IplMerchandise.Application.Features.Orders.Commands;
+using IplMerchandise.Application.Tests.Fakes;
 using IplMerchandise.Domain.Entities;
 using IplMerchandise.Domain.Enums;
 using CartEntity = IplMerchandise.Domain.Entities.Cart;
@@ -28,21 +29,29 @@ public sealed class CheckoutApplicationTests
         var reservationRepository = new FakeReservationRepository();
         var idempotencyRepository = new FakeIdempotencyRepository();
         var orderRepository = new FakeOrderRepository();
-        var handler = CreateHandler(cart, cartRepository, reservationRepository, idempotencyRepository, orderRepository);
+        var cartMutationLock = new FakeCartMutationLock();
+        var handler = CreateHandler(cart, cartRepository, reservationRepository, idempotencyRepository, orderRepository, cartMutationLock: cartMutationLock);
 
         var result = await handler.Handle(new CheckoutCommand("CUSTOMER-1", "KEY-1", "ADDRESS-1", 2797m));
 
         Assert.Equal(OrderStatus.Confirmed, result.Order.Status);
+        Assert.Matches("^IPL-[0-9]{8}-[A-Z0-9]{10}$", result.Order.OrderNumber);
         Assert.Equal(2797m, result.Subtotal);
         Assert.Equal(49m, result.ShippingCharge);
         Assert.Equal(2846m, result.GrandTotal);
         Assert.Equal(2, reservationRepository.Reserved.Count);
         Assert.Equal(2, reservationRepository.Committed.Count);
+        Assert.All(reservationRepository.Reserved, reservation =>
+            Assert.Equal(InventoryReservationStatus.Committed, reservation.Status));
         Assert.Empty(cart.Items);
+        Assert.Equal(1, cartRepository.SaveCount);
+        Assert.Equal(0, cartRepository.SavedItemCount);
 
         var replay = await handler.Handle(new CheckoutCommand("CUSTOMER-1", "KEY-1", "ADDRESS-1", 2797m));
         Assert.Same(result.Order, replay.Order);
         Assert.Equal(2, reservationRepository.Reserved.Count);
+        Assert.Equal(["CUSTOMER-1", "CUSTOMER-1"], cartMutationLock.AcquiredCustomers);
+        Assert.Equal(2, cartMutationLock.ReleaseCount);
     }
 
     [Fact]
@@ -146,13 +155,17 @@ public sealed class CheckoutApplicationTests
         var idempotencyRepository = new FakeIdempotencyRepository { Incomplete = [idempotency] };
         var orderRepository = new FakeOrderRepository { Existing = order };
         var reservationRepository = new FakeReservationRepository();
-
-        var handler = new ReconcileCheckoutCommandHandler(idempotencyRepository, orderRepository, reservationRepository, cartRepository);
+        var reservation = new InventoryReservation(
+            "RESERVATION-1", "MI", "PRODUCT-1", order.Id, "VARIANT-1", 1);
+        reservationRepository.Reserved.Add(reservation);
+        var handler = new ReconcileCheckoutCommandHandler(idempotencyRepository, orderRepository, reservationRepository, cartRepository, new FakeCartMutationLock());
 
         var count = await handler.Handle(new ReconcileCheckoutCommand());
 
         Assert.Equal(1, count);
         Assert.Empty(cart.Items);
+        Assert.Single(reservationRepository.Committed);
+        Assert.Equal(InventoryReservationStatus.Committed, reservation.Status);
         Assert.Equal(IdempotencyStatus.Completed, idempotency.Status);
     }
 
@@ -168,7 +181,7 @@ public sealed class CheckoutApplicationTests
         var reservations = new FakeReservationRepository();
         reservations.Reserved.Add(reservation);
         var idempotencyRepository = new FakeIdempotencyRepository { Incomplete = [idempotency] };
-        var handler = new ReconcileCheckoutCommandHandler(idempotencyRepository, new FakeOrderRepository { Existing = order }, reservations, new FakeCartRepository(new CartEntity("CUSTOMER-1")));
+        var handler = new ReconcileCheckoutCommandHandler(idempotencyRepository, new FakeOrderRepository { Existing = order }, reservations, new FakeCartRepository(new CartEntity("CUSTOMER-1")), new FakeCartMutationLock());
 
         await handler.Handle(new ReconcileCheckoutCommand());
 
@@ -195,7 +208,7 @@ public sealed class CheckoutApplicationTests
         return CreateHandler(cart, new FakeCartRepository(cart), new FakeReservationRepository(), new FakeIdempotencyRepository(), new FakeOrderRepository());
     }
 
-    private static CheckoutCommandHandler CreateHandler(CartEntity cart, FakeCartRepository cartRepository, FakeReservationRepository reservationRepository, FakeIdempotencyRepository idempotencyRepository, FakeOrderRepository orderRepository, string? customerPhone = "9876543210", decimal currentProductOnePrice = 999m)
+    private static CheckoutCommandHandler CreateHandler(CartEntity cart, FakeCartRepository cartRepository, FakeReservationRepository reservationRepository, FakeIdempotencyRepository idempotencyRepository, FakeOrderRepository orderRepository, string? customerPhone = "9876543210", decimal currentProductOnePrice = 999m, FakeCartMutationLock? cartMutationLock = null)
     {
         var customer = new Customer("CUSTOMER-1", "IDENTITY-1", "Test Customer", customerPhone);
         customer.AddAddress(new CustomerAddress("ADDRESS-1", "1 Stadium Road", null, "Mumbai", "MH", "400001", true));
@@ -207,6 +220,7 @@ public sealed class CheckoutApplicationTests
         return new CheckoutCommandHandler(
             new FakeCustomerRepository(customer),
             cartRepository,
+            cartMutationLock ?? new FakeCartMutationLock(),
             productRepository,
             inventoryRepository,
             reservationRepository,
@@ -226,9 +240,17 @@ public sealed class CheckoutApplicationTests
 
     private sealed class FakeCartRepository(CartEntity cart) : ICartRepository
     {
+        public int SaveCount { get; private set; }
+        public int SavedItemCount { get; private set; } = -1;
+
         public Task<CartEntity?> GetByCustomerIdAsync(string customerId, CancellationToken cancellationToken = default) => Task.FromResult<CartEntity?>(cart);
         public Task AddAsync(CartEntity cart, CancellationToken cancellationToken = default) => Task.CompletedTask;
-        public Task SaveAsync(CartEntity cart, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task SaveAsync(CartEntity cart, CancellationToken cancellationToken = default)
+        {
+            SaveCount++;
+            SavedItemCount = cart.Items.Count;
+            return Task.CompletedTask;
+        }
     }
 
     private sealed class FakeProductRepository(decimal currentProductOnePrice) : IProductRepository
@@ -272,8 +294,24 @@ public sealed class CheckoutApplicationTests
             Reserved.Add(reservation);
             return reservation;
         }
-        public Task ReleaseAsync(InventoryReservation reservation, CancellationToken cancellationToken = default) { Released.Add(reservation); return Task.CompletedTask; }
-        public Task CommitAsync(InventoryReservation reservation, CancellationToken cancellationToken = default) { Committed.Add(reservation); return Task.CompletedTask; }
+        public Task ReleaseAsync(InventoryReservation reservation, CancellationToken cancellationToken = default)
+        {
+            if (reservation.Status == InventoryReservationStatus.Reserved)
+            {
+                reservation.Release();
+                Released.Add(reservation);
+            }
+            return Task.CompletedTask;
+        }
+        public Task CommitAsync(InventoryReservation reservation, CancellationToken cancellationToken = default)
+        {
+            if (reservation.Status == InventoryReservationStatus.Reserved)
+            {
+                reservation.Commit();
+                Committed.Add(reservation);
+            }
+            return Task.CompletedTask;
+        }
         public Task<InventoryReservation?> GetByIdAsync(string franchiseId, string reservationId, CancellationToken cancellationToken = default) => Task.FromResult<InventoryReservation?>(null);
         public Task<IReadOnlyList<InventoryReservation>> GetByOrderIdAsync(string orderId, CancellationToken cancellationToken = default) => Task.FromResult<IReadOnlyList<InventoryReservation>>(Reserved);
     }

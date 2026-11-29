@@ -11,7 +11,8 @@ public sealed class ReconcileCheckoutCommandHandler(
     IIdempotencyRepository idempotencyRepository,
     IOrderRepository orderRepository,
     IInventoryReservationRepository reservationRepository,
-    ICartRepository cartRepository)
+    ICartRepository cartRepository,
+    ICartMutationLock cartMutationLock)
 {
     /// <summary>Releases orphaned reservations and recovers interrupted completed checkouts.</summary>
     public async Task<int> Handle(ReconcileCheckoutCommand command, CancellationToken cancellationToken = default)
@@ -34,6 +35,9 @@ public sealed class ReconcileCheckoutCommandHandler(
                 continue;
             }
 
+            await using var mutationLock = await cartMutationLock.AcquireAsync(
+                record.CustomerId,
+                cancellationToken);
             var order = await orderRepository.GetByIdAsync(record.CustomerId, record.ResourceId, cancellationToken);
 
             if (record.Status == IdempotencyStatus.Processing && order is not null)

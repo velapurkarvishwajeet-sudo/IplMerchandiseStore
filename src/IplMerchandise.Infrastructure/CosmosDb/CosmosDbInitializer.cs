@@ -16,6 +16,7 @@ public sealed class CosmosDbInitializer
         new("PriceAudits", "/franchiseId"),
         new("Customers", "/id"),
         new("Carts", "/customerId"),
+        new("CartMutationLocks", "/customerId", EnableTimeToLive: true),
         new("Orders", "/customerId", [["/createdAtUtc", "/id"]]),
         new("ShippingRates", "/stateCode"),
         new("IdempotencyRecords", "/customerId")
@@ -53,12 +54,19 @@ public sealed class CosmosDbInitializer
                 containerProperties,
                 cancellationToken: cancellationToken);
 
-            if (definition.CompositeIndexes is null)
+            if (definition.CompositeIndexes is null && !definition.EnableTimeToLive)
                 continue;
 
             var existingResponse = await response.Container.ReadContainerAsync(cancellationToken: cancellationToken);
             var existingProperties = existingResponse.Resource;
-            if (AddCompositeIndexes(existingProperties.IndexingPolicy, definition.CompositeIndexes))
+            var needsUpdate = AddCompositeIndexes(existingProperties.IndexingPolicy, definition.CompositeIndexes);
+            if (definition.EnableTimeToLive && existingProperties.DefaultTimeToLive != -1)
+            {
+                existingProperties.DefaultTimeToLive = -1;
+                needsUpdate = true;
+            }
+
+            if (needsUpdate)
                 await response.Container.ReplaceContainerAsync(existingProperties, cancellationToken: cancellationToken);
         }
     }
@@ -93,5 +101,6 @@ public sealed class CosmosDbInitializer
     private sealed record ContainerDefinition(
         string Name,
         string PartitionKeyPath,
-        IReadOnlyList<IReadOnlyList<string>>? CompositeIndexes = null);
+        IReadOnlyList<IReadOnlyList<string>>? CompositeIndexes = null,
+        bool EnableTimeToLive = false);
 }

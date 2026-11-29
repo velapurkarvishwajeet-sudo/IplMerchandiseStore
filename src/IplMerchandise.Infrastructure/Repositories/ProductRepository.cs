@@ -1,4 +1,3 @@
-
 using IplMerchandise.Application.Abstractions.Persistence;
 using IplMerchandise.Domain.Entities;
 using Microsoft.Azure.Cosmos;
@@ -68,20 +67,80 @@ public sealed class ProductRepository : IProductRepository
             throw new InvalidOperationException("A product ETag is required for updates.");
 
         var document = ToDocument(product);
+        ProductDocument existingDocument;
         try
         {
-            var response = await _container.ReplaceItemAsync(
-                document,
+            var read = await _container.ReadItemAsync<ProductDocument>(
                 document.Id,
                 new PartitionKey(document.FranchiseId),
-                new ItemRequestOptions { IfMatchEtag = product.ETag },
-                cancellationToken);
-            product.SetETag(response.ETag);
+                cancellationToken: cancellationToken);
+            existingDocument = read.Resource;
         }
-        catch (CosmosException exception) when (exception.StatusCode == System.Net.HttpStatusCode.PreconditionFailed)
+        catch (CosmosException exception) when (exception.StatusCode == System.Net.HttpStatusCode.NotFound)
         {
-            throw new StaleWriteException("The product changed after it was read. Reload it and retry with its current ETag.", exception);
+            throw new KeyNotFoundException("Product was not found in the specified franchise.", exception);
         }
+
+        var newRegistrations = new List<SkuRegistrationDocument>();
+        foreach (var variant in product.Variants)
+        {
+            var existingVariant = existingDocument.Variants.FirstOrDefault(
+                item => item.Id.Equals(variant.Id, StringComparison.OrdinalIgnoreCase));
+            if (existingVariant is not null &&
+                existingVariant.SKU.Equals(variant.SKU, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            var registrationId = CreateSkuRegistrationId(variant.SKU);
+            try
+            {
+                var existingRegistration = await _container.ReadItemAsync<SkuRegistrationDocument>(
+                    registrationId,
+                    new PartitionKey(document.FranchiseId),
+                    cancellationToken: cancellationToken);
+                if (existingRegistration.Resource.ProductId != product.Id ||
+                    existingRegistration.Resource.VariantId != variant.Id)
+                {
+                    throw new InvalidOperationException(
+                        "A product variant SKU already exists within this franchise.");
+                }
+            }
+            catch (CosmosException exception) when (
+                exception.StatusCode == System.Net.HttpStatusCode.NotFound)
+            {
+                newRegistrations.Add(new SkuRegistrationDocument
+                {
+                    Id = registrationId,
+                    DocumentType = "SkuRegistration",
+                    FranchiseId = document.FranchiseId,
+                    NormalizedSku = variant.SKU.Trim().ToUpperInvariant(),
+                    ProductId = product.Id,
+                    VariantId = variant.Id
+                });
+            }
+        }
+
+        var batch = _container.CreateTransactionalBatch(new PartitionKey(document.FranchiseId));
+        foreach (var registration in newRegistrations)
+            batch.CreateItem(registration);
+        batch.ReplaceItem(
+            document.Id,
+            document,
+            new TransactionalBatchItemRequestOptions { IfMatchEtag = product.ETag });
+
+        using var response = await batch.ExecuteAsync(cancellationToken);
+        if (response.StatusCode == System.Net.HttpStatusCode.Conflict)
+            throw new InvalidOperationException("A product variant SKU already exists within this franchise.");
+        if (response.StatusCode == System.Net.HttpStatusCode.PreconditionFailed)
+            throw new StaleWriteException(
+                "The product changed after it was read. Reload it and retry with its current ETag.");
+        if (!response.IsSuccessStatusCode)
+            throw new InvalidOperationException(
+                $"Cosmos DB could not update the product and its SKU registrations; status code {(int)response.StatusCode}.");
+
+        var productResponse = response.GetOperationResultAtIndex<ProductDocument>(newRegistrations.Count);
+        product.SetETag(productResponse.ETag);
     }
 
     /// <inheritdoc />
@@ -122,7 +181,7 @@ public sealed class ProductRepository : IProductRepository
 
         IQueryable<ProductDocument> query = _container
             .GetItemLinqQueryable<ProductDocument>(requestOptions: requestOptions)
-            .Where(product => product.DocumentType == "Product" || product.DocumentType == null);
+            .Where(product => product.DocumentType == "Product" || product.Name != null);
 
         if (!string.IsNullOrWhiteSpace(franchiseId))
             query = query.Where(product => product.FranchiseId == franchiseId);
@@ -166,7 +225,7 @@ public sealed class ProductRepository : IProductRepository
         IQueryable<ProductDocument> query = _container.GetItemLinqQueryable<ProductDocument>(
             continuationToken: continuationToken,
             requestOptions: requestOptions)
-            .Where(product => product.DocumentType == "Product" || product.DocumentType == null);
+            .Where(product => product.DocumentType == "Product" || product.Name != null);
 
         if (!string.IsNullOrWhiteSpace(franchiseId))
             query = query.Where(product => product.FranchiseId == franchiseId);
@@ -198,6 +257,67 @@ public sealed class ProductRepository : IProductRepository
         }
         var products = response.Select(ToDomain).ToArray();
         return new ProductListingPage(products, response.ContinuationToken);
+    }
+
+    /// <inheritdoc />
+    public async Task<ProductListingPage> GetAdminPageAsync(
+        int pageSize,
+        string? continuationToken,
+        string? search,
+        string? productType,
+        string? franchiseId,
+        bool? isActive,
+        CancellationToken cancellationToken = default)
+    {
+        if (pageSize is < 1 or > 50)
+            throw new ArgumentOutOfRangeException(nameof(pageSize), "Page size must be between 1 and 50.");
+
+        var requestOptions = new QueryRequestOptions { MaxItemCount = pageSize };
+        if (!string.IsNullOrWhiteSpace(franchiseId))
+            requestOptions.PartitionKey = new PartitionKey(franchiseId);
+
+        IQueryable<ProductDocument> query = _container.GetItemLinqQueryable<ProductDocument>(
+            continuationToken: continuationToken,
+            requestOptions: requestOptions)
+            .Where(product => product.DocumentType == "Product" || product.Name != null);
+
+        if (!string.IsNullOrWhiteSpace(franchiseId))
+            query = query.Where(product => product.FranchiseId == franchiseId);
+        if (isActive.HasValue)
+            query = query.Where(product => product.IsActive == isActive.Value);
+        if (!string.IsNullOrWhiteSpace(productType))
+        {
+            var normalizedType = productType.Trim().ToLowerInvariant();
+            query = query.Where(product => product.ProductType.ToLower() == normalizedType);
+        }
+        if (!string.IsNullOrWhiteSpace(search))
+        {
+            var normalizedSearch = search.Trim().ToLowerInvariant();
+            query = query.Where(product =>
+                product.Name.ToLower().Contains(normalizedSearch) ||
+                product.ProductType.ToLower().Contains(normalizedSearch) ||
+                product.Variants.Any(variant =>
+                    variant.SKU.ToLower().Contains(normalizedSearch) ||
+                    (variant.Size != null && variant.Size.ToLower().Contains(normalizedSearch))));
+        }
+
+        using var iterator = query.OrderBy(product => product.Name).ThenBy(product => product.Id).ToFeedIterator();
+        if (!iterator.HasMoreResults)
+            return new ProductListingPage([], null);
+
+        FeedResponse<ProductDocument> response;
+        try
+        {
+            response = await iterator.ReadNextAsync(cancellationToken);
+        }
+        catch (CosmosException exception) when (exception.StatusCode == System.Net.HttpStatusCode.BadRequest)
+        {
+            throw new ArgumentException("The continuation token is invalid or does not match the supplied filters.", nameof(continuationToken), exception);
+        }
+
+        return new ProductListingPage(
+            response.Select(ToDomain).ToArray(),
+            response.ContinuationToken);
     }
 
     private static ProductDocument ToDocument(Product product)

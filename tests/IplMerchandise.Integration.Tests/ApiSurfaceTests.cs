@@ -1,5 +1,6 @@
 using IplMerchandise.Api.Contracts.Inventory;
 using IplMerchandise.Api.Contracts.Orders;
+using IplMerchandise.Api.Contracts.Products;
 using IplMerchandise.Api.Controllers;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
@@ -25,6 +26,24 @@ public sealed class ApiSurfaceTests
     }
 
     [Fact]
+    public void ProductsController_Should_MapVersionedAndLegacyListingRoutes()
+    {
+        var controller = typeof(ProductsController);
+        var routes = controller.GetCustomAttributes(typeof(RouteAttribute), true)
+            .Cast<RouteAttribute>()
+            .Select(attribute => attribute.Template)
+            .ToArray();
+        var listingAction = controller.GetMethod("GetByFranchise")!;
+
+        Assert.Contains("api/products", routes);
+        Assert.Contains("api/v1/products", routes);
+        Assert.Contains(listingAction.GetCustomAttributes(typeof(HttpGetAttribute), true)
+            .Cast<HttpGetAttribute>(), attribute => attribute.Template is null);
+        Assert.Contains(listingAction.GetCustomAttributes(typeof(ProducesResponseTypeAttribute), true)
+            .Cast<ProducesResponseTypeAttribute>(), attribute => attribute.Type == typeof(ProductListingResponse));
+    }
+
+    [Fact]
     public void OrderFulfilmentController_Should_RequireAdminRole()
     {
         var controller = typeof(OrderFulfilmentController);
@@ -34,9 +53,24 @@ public sealed class ApiSurfaceTests
         Assert.Equal("Admin", authorize.Roles);
     }
 
+    [Fact]
+    public void AdminOrderListing_Should_RequireAdminRole()
+    {
+        var method = typeof(OrderFulfilmentController).GetMethod("GetAllForAdmin")!;
+        var authorize = Assert.Single(method.DeclaringType!
+            .GetCustomAttributes(typeof(AuthorizeAttribute), true)
+            .Cast<AuthorizeAttribute>());
+
+        Assert.Equal("Admin", authorize.Roles);
+    }
+
     [Theory]
     [InlineData(typeof(FranchisesController), "Create")]
+    [InlineData(typeof(FranchisesController), "Update")]
+    [InlineData(typeof(FranchisesController), "Deactivate")]
     [InlineData(typeof(ProductsController), "Create")]
+    [InlineData(typeof(ProductsController), "Update")]
+    [InlineData(typeof(ProductsController), "Deactivate")]
     [InlineData(typeof(InventoryController), "AdjustStock")]
     public void MasterDataWriteEndpoints_Should_RequireAdminRole(Type controllerType, string methodName)
     {
@@ -54,8 +88,30 @@ public sealed class ApiSurfaceTests
     {
         var method = controllerType.GetMethod(methodName)!;
 
-        Assert.DoesNotContain(method.GetCustomAttributes(typeof(AuthorizeAttribute), true)
-            .Cast<AuthorizeAttribute>(), attribute => attribute.Roles == "Admin");
+        var attributes = method.GetCustomAttributes(typeof(AuthorizeAttribute), true)
+            .Cast<AuthorizeAttribute>();
+
+        Assert.DoesNotContain(attributes, attribute => attribute.Roles == "Admin");
+    }
+
+    [Fact]
+    public void AdminFranchiseListing_Should_RequireAdminRole()
+    {
+        var method = typeof(FranchisesController).GetMethod("GetAllForAdmin")!;
+        var authorize = Assert.Single(method.GetCustomAttributes(typeof(AuthorizeAttribute), true)
+            .Cast<AuthorizeAttribute>());
+
+        Assert.Equal("Admin", authorize.Roles);
+    }
+
+    [Fact]
+    public void AdminProductListing_Should_RequireAdminRole()
+    {
+        var method = typeof(ProductsController).GetMethod("GetAllForAdmin")!;
+        var authorize = Assert.Single(method.GetCustomAttributes(typeof(AuthorizeAttribute), true)
+            .Cast<AuthorizeAttribute>());
+
+        Assert.Equal("Admin", authorize.Roles);
     }
 
     [Fact]
@@ -83,7 +139,10 @@ public sealed class ApiSurfaceTests
     public async Task InventoryAdjustment_ShouldRejectMissingIfMatch()
     {
         var controller = new InventoryController(null!, null!);
-        var result = await controller.AdjustStock(new AdjustInventoryStockRequest(), null, CancellationToken.None);
+        var result = await controller.AdjustStock(
+            new AdjustInventoryStockRequest { OnHandQuantity = 0 },
+            null,
+            CancellationToken.None);
 
         Assert.Equal(StatusCodes.Status400BadRequest, Assert.IsType<BadRequestObjectResult>(result.Result).StatusCode);
     }

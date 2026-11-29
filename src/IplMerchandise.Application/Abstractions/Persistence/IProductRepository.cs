@@ -47,4 +47,15 @@ public interface IProductRepository
         bool activeOnly = true,
         CancellationToken cancellationToken = default) =>
         throw new NotSupportedException("This repository does not support paged product listing.");
+
+    /// <summary>Retrieves a filtered page for the administrative product table.</summary>
+    Task<ProductListingPage> GetAdminPageAsync(
+        int pageSize,
+        string? continuationToken,
+        string? search,
+        string? productType,
+        string? franchiseId,
+        bool? isActive,
+        CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException("This repository does not support paged administrative product listing.");
 }

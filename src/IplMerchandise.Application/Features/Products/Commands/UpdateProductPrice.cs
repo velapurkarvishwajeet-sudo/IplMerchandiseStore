@@ -28,7 +28,7 @@ public sealed class UpdateProductPriceCommandHandler(
 
         var product = await productRepository.GetByIdAsync(command.FranchiseId, command.ProductId, cancellationToken)
             ?? throw new KeyNotFoundException("Product was not found in the specified franchise.");
-        if (!string.Equals(product.ETag, command.ExpectedETag.Trim('"'), StringComparison.Ordinal))
+        if (!ProductETag.Matches(product.ETag, command.ExpectedETag))
             throw new StaleWriteException("The product changed after it was read. Reload it and retry with its current ETag.");
         if (!Enum.IsDefined(command.ChangeReason))
             throw new ArgumentOutOfRangeException(nameof(command.ChangeReason));

@@ -1,4 +1,5 @@
 using IplMerchandise.Api.Contracts.Franchises;
+using IplMerchandise.Api.Contracts.Common;
 using IplMerchandise.Application.Features.Franchises.Commands;
 using IplMerchandise.Application.Features.Franchises.Queries;
 using Microsoft.AspNetCore.Authorization;
@@ -16,16 +17,22 @@ public sealed class FranchisesController : ControllerBase
 {
     private readonly CreateFranchiseCommandHandler _createFranchiseHandler;
     private readonly GetFranchisesQueryHandler _getFranchisesHandler;
+    private readonly UpdateFranchiseCommandHandler _updateFranchiseHandler;
+    private readonly DeactivateFranchiseCommandHandler _deactivateFranchiseHandler;
 
     /// <summary>
     /// Initializes a new instance of the FranchisesController.
     /// </summary>
     public FranchisesController(
         CreateFranchiseCommandHandler createFranchiseHandler,
-        GetFranchisesQueryHandler getFranchisesHandler)
+        GetFranchisesQueryHandler getFranchisesHandler,
+        UpdateFranchiseCommandHandler updateFranchiseHandler,
+        DeactivateFranchiseCommandHandler deactivateFranchiseHandler)
     {
         _createFranchiseHandler = createFranchiseHandler;
         _getFranchisesHandler = getFranchisesHandler;
+        _updateFranchiseHandler = updateFranchiseHandler;
+        _deactivateFranchiseHandler = deactivateFranchiseHandler;
     }
 
     /// <summary>
@@ -103,5 +110,146 @@ public sealed class FranchisesController : ControllerBase
             .ToList();
 
         return Ok(response);
+    }
+
+    /// <summary>
+    /// Retrieves all franchises, including inactive franchises, for administrators.
+    /// </summary>
+    [HttpGet("admin")]
+    [Authorize(Roles = "Admin")]
+    [ProducesResponseType(typeof(IReadOnlyList<FranchiseResponse>), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    public async Task<ActionResult<IReadOnlyList<FranchiseResponse>>> GetAllForAdmin(
+        CancellationToken cancellationToken)
+    {
+        var franchises = await _getFranchisesHandler.Handle(
+            new GetFranchisesQuery(false),
+            cancellationToken);
+
+        return Ok(franchises
+            .Select(franchise => new FranchiseResponse(
+                franchise.Id,
+                franchise.Name,
+                franchise.Code,
+                franchise.Description,
+                franchise.LogoUrl,
+                franchise.IsActive))
+            .ToList());
+    }
+
+    /// <summary>Retrieves a filtered page for the administrative franchise table.</summary>
+    [HttpGet("admin/page")]
+    [Authorize(Roles = "Admin")]
+    [ProducesResponseType(typeof(PagedResponse<FranchiseResponse>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    public async Task<ActionResult<PagedResponse<FranchiseResponse>>> GetAdminPage(
+        [FromQuery] int pageSize = 10,
+        [FromQuery] string? continuationToken = null,
+        [FromQuery] string? search = null,
+        [FromQuery] bool? isActive = null,
+        CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            if (continuationToken?.Length > 8192)
+                throw new ArgumentException("The continuation token exceeds the supported length.", nameof(continuationToken));
+
+            var page = await _getFranchisesHandler.HandleAdminPage(
+                pageSize,
+                continuationToken,
+                search,
+                isActive,
+                cancellationToken);
+
+            return Ok(new PagedResponse<FranchiseResponse>(
+                page.Items.Select(franchise => new FranchiseResponse(
+                    franchise.Id,
+                    franchise.Name,
+                    franchise.Code,
+                    franchise.Description,
+                    franchise.LogoUrl,
+                    franchise.IsActive)).ToArray(),
+                page.ContinuationToken));
+        }
+        catch (ArgumentException exception)
+        {
+            return BadRequest(new ProblemDetails
+            {
+                Title = "Invalid administrative franchise query",
+                Detail = exception.Message,
+                Status = StatusCodes.Status400BadRequest
+            });
+        }
+    }
+
+    /// <summary>
+    /// Updates a franchise's details and active status.
+    /// </summary>
+    [HttpPut("{franchiseId}")]
+    [Authorize(Roles = "Admin")]
+    [ProducesResponseType(typeof(FranchiseResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<ActionResult<FranchiseResponse>> Update(
+        string franchiseId,
+        [FromBody] UpdateFranchiseRequest request,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var franchise = await _updateFranchiseHandler.Handle(
+                new UpdateFranchiseCommand(
+                    franchiseId,
+                    request.Name,
+                    request.Code,
+                    request.Description,
+                    request.LogoUrl,
+                    request.IsActive),
+                cancellationToken);
+
+            if (franchise is null)
+                return NotFound();
+
+            return Ok(new FranchiseResponse(
+                franchise.Id,
+                franchise.Name,
+                franchise.Code,
+                franchise.Description,
+                franchise.LogoUrl,
+                franchise.IsActive));
+        }
+        catch (InvalidOperationException exception)
+        {
+            return Conflict(new ProblemDetails
+            {
+                Title = "Franchise code is already in use.",
+                Detail = exception.Message,
+                Status = StatusCodes.Status409Conflict
+            });
+        }
+    }
+
+    /// <summary>
+    /// Deactivates a franchise without deleting its related product or order records.
+    /// </summary>
+    [HttpDelete("{franchiseId}")]
+    [Authorize(Roles = "Admin")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> Deactivate(
+        string franchiseId,
+        CancellationToken cancellationToken)
+    {
+        var deactivated = await _deactivateFranchiseHandler.Handle(
+            new DeactivateFranchiseCommand(franchiseId),
+            cancellationToken);
+
+        return deactivated ? NoContent() : NotFound();
     }
 }

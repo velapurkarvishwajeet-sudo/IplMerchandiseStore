@@ -1,6 +1,84 @@
 @IplMerchandise.Api_HostAddress = http://localhost:5233
+@adminToken = replace-with-admin-access-token
+@franchiseId = replace-with-franchise-id
+@productId = replace-with-product-id
+@productETag = replace-with-product-etag
 
 GET {{IplMerchandise.Api_HostAddress}}/weatherforecast/
 Accept: application/json
 
 ###
+
+### List all franchises for an administrator
+GET {{IplMerchandise.Api_HostAddress}}/api/v1/Franchises/admin
+Authorization: Bearer {{adminToken}}
+Accept: application/json
+
+### Create a franchise
+POST {{IplMerchandise.Api_HostAddress}}/api/v1/Franchises
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "name": "Example Cricket Club",
+  "code": "ECC",
+  "description": "Example franchise",
+  "logoUrl": null,
+  "isActive": true
+}
+
+### Update a franchise
+PUT {{IplMerchandise.Api_HostAddress}}/api/v1/Franchises/{{franchiseId}}
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "name": "Example Cricket Club",
+  "code": "ECC",
+  "description": "Updated franchise description",
+  "logoUrl": null,
+  "isActive": true
+}
+
+### Deactivate a franchise without deleting related records
+DELETE {{IplMerchandise.Api_HostAddress}}/api/v1/Franchises/{{franchiseId}}
+Authorization: Bearer {{adminToken}}
+
+### List all products for an administrator
+GET {{IplMerchandise.Api_HostAddress}}/api/v1/products/admin?pageSize=50
+Authorization: Bearer {{adminToken}}
+Accept: application/json
+
+### Update a product and its variants
+PUT {{IplMerchandise.Api_HostAddress}}/api/v1/products/{{franchiseId}}/{{productId}}
+Authorization: Bearer {{adminToken}}
+If-Match: "{{productETag}}"
+Content-Type: application/json
+
+{
+  "name": "Example Team Jersey",
+  "description": "Updated product description",
+  "imageUrl": null,
+  "productType": "Jersey",
+  "price": 1499.00,
+  "isActive": true,
+  "variants": [
+    {
+      "id": "00000000-0000-0000-0000-000000000001",
+      "sku": "ECC-JERSEY-M",
+      "size": "M",
+      "editionSize": null,
+      "isActive": true
+    }
+  ]
+}
+
+### Deactivate a product without deleting its order or inventory history
+DELETE {{IplMerchandise.Api_HostAddress}}/api/v1/products/{{franchiseId}}/{{productId}}
+Authorization: Bearer {{adminToken}}
+If-Match: "{{productETag}}"
+
+### List orders for an administrator
+GET {{IplMerchandise.Api_HostAddress}}/api/v1/admin/orders?pageSize=50
+Authorization: Bearer {{adminToken}}
+Accept: application/json

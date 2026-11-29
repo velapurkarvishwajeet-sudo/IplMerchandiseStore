@@ -27,4 +27,23 @@ public sealed class GetFranchisesQueryHandler(
             query.ActiveOnly,
             cancellationToken);
     }
+
+    /// <summary>Retrieves a filtered administrative page of franchises.</summary>
+    public Task<CursorListingPage<Franchise>> HandleAdminPage(
+        int pageSize,
+        string? continuationToken,
+        string? search,
+        bool? isActive,
+        CancellationToken cancellationToken = default)
+    {
+        if (pageSize is < 1 or > 50)
+            throw new ArgumentOutOfRangeException(nameof(pageSize), "Page size must be between 1 and 50.");
+
+        return _franchiseRepository.GetAdminPageAsync(
+            pageSize,
+            continuationToken,
+            search,
+            isActive,
+            cancellationToken);
+    }
 }

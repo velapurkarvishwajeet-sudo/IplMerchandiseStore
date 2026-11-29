@@ -62,6 +62,11 @@ public static class InfrastructureServiceCollectionExtensions
                 serviceProvider.GetRequiredService<CosmosClient>(),
                 databaseName));
 
+        services.AddScoped<ICartMutationLock>(serviceProvider =>
+            new CosmosCartMutationLock(
+                serviceProvider.GetRequiredService<CosmosClient>(),
+                databaseName));
+
         services.AddScoped<IOrderRepository>(serviceProvider =>
             new OrderRepository(serviceProvider.GetRequiredService<CosmosClient>(), databaseName));
 

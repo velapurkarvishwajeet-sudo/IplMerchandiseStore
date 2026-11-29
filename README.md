@@ -19,12 +19,13 @@ A multi-franchise IPL merchandise e-commerce application.
 - JWT Bearer Authentication
 
 ### Frontend
-- React
-- TypeScript
+- React and TypeScript
+- Vite, Material UI and React Router
+- TanStack Query
 
 ### Testing
-- xUnit
-- Integration Testing
+- xUnit application and integration tests
+- Vitest and Testing Library frontend tests
 
 ### Local Development
 - Cosmos DB Emulator
@@ -39,6 +40,14 @@ A multi-franchise IPL merchandise e-commerce application.
 - `IplMerchandise.Api` - HTTP API
 - `tests` - Automated tests
 - `frontend` - React application
+
+## Design documentation
+
+- [Backend design](docs/BACKEND-DESIGN.md) — API boundaries, persistence, partitioning, checkout/reservation flow, concurrency and operational assumptions.
+- [Frontend design](docs/FRONTEND-DESIGN.md) — route map, provider/state ownership, API client flow, checkout UI and responsive conventions.
+- [Versioned API contract](docs/openapi-v1.yaml) — canonical OpenAPI document for `/api/v1`.
+
+The design documents include Mermaid architecture and sequence diagrams. Markdown hosts that support Mermaid (including GitHub) render these as diagrams.
 
 ## Getting Started
 
@@ -95,6 +104,8 @@ Enter the configured Admin email/password into Postman only when needed to log i
 
 The API supports both legacy `/api/...` routes and versioned `/api/v1/...` routes. Existing clients can keep the legacy routes and response shapes; legacy checkout may continue sending its idempotency key in the body, while v1 requires the `Idempotency-Key` header (if both are sent, they must match). Use `/api/v1/products` for continuation-token catalogue paging and `/api/v1/orders` for newest-first customer order paging (`pageSize` 1–100, optional UTC `fromUtc`/`toUtc`). Keep continuation tokens opaque and reuse the same filters between pages. Checkout accepts `acceptedSubtotal` only when the customer confirms the current server-calculated subtotal; it is required when the current subtotal differs from saved cart snapshots, and any supplied value must match the server total. Cart reads return a cart ETag; v1 cart mutations require idempotency keys and current ETag preconditions (use `If-None-Match: *` only for the first add to a cart that does not yet exist). The API derives customer ownership from authenticated claims. Use the checked-in [OpenAPI v1 contract](docs/openapi-v1.yaml), also served as `/openapi/v1.yaml` in Development, as the authoritative contract for client generation. The framework-generated `/openapi/v1.json` is supplementary; it includes JWT security metadata but may not express all state-dependent business rules.
 
+Startup database work is configurable through the `Startup` settings. By default, the API seeds Identity roles/bootstrap administrator, ensures Cosmos DB containers and indexes exist, and seeds the starter catalogue. After the first successful setup, set `Startup:SeedIdentity=false` and `Startup:SeedStarterCatalog=false` to skip recurring seed checks. Set `Startup:InitializeCosmosSchema=false` only when the target Cosmos database and all required containers/indexes already exist; otherwise startup will skip creating them. These settings can be overridden with environment variables such as `Startup__SeedStarterCatalog=false` or local User Secrets.
+
 Readiness checks are available at `/health/ready` (Cosmos DB and Identity SQL Server); `/health/live` is a liveness-only probe. An automated hosted worker periodically reconciles durable incomplete checkout workflows. See [Backend design and operational assumptions](docs/BACKEND-DESIGN.md) for partitioning, concurrency and known limitations.
 
 ### Build and test
@@ -103,4 +114,28 @@ Readiness checks are available at `/health/ready` (Cosmos DB and Identity SQL Se
 dotnet restore
 dotnet build
 dotnet test
+```
+
+### Frontend development
+
+Start the API in a separate terminal after configuring the local services and User Secrets:
+
+```powershell
+dotnet run --project src/IplMerchandise.Api
+```
+
+Then start the frontend:
+
+```powershell
+Set-Location frontend
+npm ci
+npm run dev
+```
+
+The frontend defaults to `https://localhost:7163` for the API. Set `VITE_API_BASE_URL` in a local `frontend/.env.local` file to use another API origin. Frontend checks:
+
+```powershell
+npm test
+npm run lint
+npm run build
 ```

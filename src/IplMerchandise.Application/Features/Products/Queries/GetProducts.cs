@@ -57,4 +57,27 @@ public sealed class GetProductsQueryHandler
             activeOnly,
             cancellationToken);
     }
+
+    /// <summary>Retrieves a filtered page for the administrative product table.</summary>
+    public Task<ProductListingPage> HandleAdminPage(
+        int pageSize,
+        string? continuationToken,
+        string? search,
+        string? productType,
+        string? franchiseId,
+        bool? isActive,
+        CancellationToken cancellationToken = default)
+    {
+        if (pageSize is < 1 or > 50)
+            throw new ArgumentOutOfRangeException(nameof(pageSize), "Page size must be between 1 and 50.");
+
+        return _productRepository.GetAdminPageAsync(
+            pageSize,
+            continuationToken,
+            search,
+            productType,
+            franchiseId,
+            isActive,
+            cancellationToken);
+    }
 }

@@ -20,6 +20,8 @@ public sealed class ProductsController : ControllerBase
 {
     private readonly CreateProductCommandHandler _createProductHandler;
     private readonly GetProductsQueryHandler _getProductsHandler;
+    private readonly UpdateProductCommandHandler _updateProductHandler;
+    private readonly DeactivateProductCommandHandler _deactivateProductHandler;
     private readonly UpdateProductPriceCommandHandler _updatePriceHandler;
     private readonly IInventoryRepository _inventoryRepository;
 
@@ -29,6 +31,8 @@ public sealed class ProductsController : ControllerBase
     public ProductsController(
         CreateProductCommandHandler createProductHandler,
         GetProductsQueryHandler getProductsHandler,
+        UpdateProductCommandHandler updateProductHandler,
+        DeactivateProductCommandHandler deactivateProductHandler,
         UpdateProductPriceCommandHandler updatePriceHandler,
         IInventoryRepository inventoryRepository)
     {
@@ -37,8 +41,221 @@ public sealed class ProductsController : ControllerBase
 
         _createProductHandler = createProductHandler;
         _getProductsHandler = getProductsHandler;
+        _updateProductHandler = updateProductHandler;
+        _deactivateProductHandler = deactivateProductHandler;
         _updatePriceHandler = updatePriceHandler;
         _inventoryRepository = inventoryRepository;
+    }
+
+    /// <summary>Lists all products, including inactive products, for administrators.</summary>
+    [HttpGet("admin")]
+    [Authorize(Roles = "Admin")]
+    [ProducesResponseType(typeof(ProductListingResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    public async Task<ActionResult<ProductListingResponse>> GetAllForAdmin(
+        [FromQuery] int pageSize = 10,
+        [FromQuery] string? continuationToken = null,
+        [FromQuery] string? search = null,
+        [FromQuery] string? productType = null,
+        [FromQuery] string? franchiseId = null,
+        [FromQuery] bool? isActive = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (pageSize is < 1 or > 50)
+            return BadRequest(new ProblemDetails
+            {
+                Title = "Invalid page size",
+                Detail = "pageSize must be between 1 and 50.",
+                Status = StatusCodes.Status400BadRequest
+            });
+        if (continuationToken?.Length > 8192)
+            return BadRequest(new ProblemDetails
+            {
+                Title = "Invalid continuation token",
+                Detail = "The continuation token exceeds the supported length.",
+                Status = StatusCodes.Status400BadRequest
+            });
+
+        try
+        {
+            var page = await _getProductsHandler.HandleAdminPage(
+                pageSize,
+                continuationToken,
+                search,
+                productType,
+                franchiseId,
+                isActive,
+                cancellationToken);
+            var responses = new List<ProductResponse>(page.Items.Count);
+            foreach (var product in page.Items)
+                responses.Add(await ToResponseAsync(product, cancellationToken));
+
+            if (!string.IsNullOrEmpty(page.ContinuationToken))
+                Response.Headers.Append("X-Next-Continuation-Token", page.ContinuationToken);
+            return Ok(new ProductListingResponse(responses, page.ContinuationToken));
+        }
+        catch (ArgumentException exception)
+        {
+            return BadRequest(new ProblemDetails
+            {
+                Title = "Invalid administrative product query",
+                Detail = exception.Message,
+                Status = StatusCodes.Status400BadRequest
+            });
+        }
+    }
+
+    /// <summary>Updates product catalogue fields and variants using an ETag precondition.</summary>
+    [HttpPut("{franchiseId}/{productId}")]
+    [Authorize(Roles = "Admin")]
+    [ProducesResponseType(typeof(ProductResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status412PreconditionFailed)]
+    public async Task<ActionResult<ProductResponse>> Update(
+        string franchiseId,
+        string productId,
+        [Required, FromHeader(Name = "If-Match")] string? ifMatch,
+        [FromBody] UpdateProductRequest request,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(ifMatch))
+            return BadRequest(new ProblemDetails
+            {
+                Title = "Missing If-Match header",
+                Detail = "Supply the product ETag returned by the administrative product listing.",
+                Status = StatusCodes.Status400BadRequest
+            });
+
+        try
+        {
+            var actor = User.FindFirstValue(ClaimTypes.NameIdentifier) ?? User.FindFirstValue("sub");
+            if (string.IsNullOrWhiteSpace(actor))
+                return Unauthorized(new ProblemDetails
+                {
+                    Title = "Authenticated actor claim is missing",
+                    Status = StatusCodes.Status401Unauthorized
+                });
+
+            var product = await _updateProductHandler.Handle(
+                new UpdateProductCommand(
+                    franchiseId,
+                    productId,
+                    request.Name,
+                    request.Description,
+                    request.ImageUrl,
+                    request.ProductType,
+                    request.Price,
+                    request.IsActive,
+                    [.. request.Variants.Select(variant => new ProductVariantInput(
+                        variant.Id,
+                        variant.SKU,
+                        variant.Size,
+                        variant.EditionSize,
+                        variant.IsActive))],
+                    ifMatch,
+                    actor),
+                cancellationToken);
+            if (!string.IsNullOrWhiteSpace(product.ETag))
+                Response.Headers.ETag = FormatETag(product.ETag);
+            return Ok(await ToResponseAsync(product, cancellationToken));
+        }
+        catch (KeyNotFoundException exception)
+        {
+            return NotFound(new ProblemDetails
+            {
+                Title = "Product not found",
+                Detail = exception.Message,
+                Status = StatusCodes.Status404NotFound
+            });
+        }
+        catch (StaleWriteException exception)
+        {
+            return StatusCode(StatusCodes.Status412PreconditionFailed, new ProblemDetails
+            {
+                Title = "Product was modified",
+                Detail = exception.Message,
+                Status = StatusCodes.Status412PreconditionFailed
+            });
+        }
+        catch (InvalidOperationException exception)
+        {
+            return Conflict(new ProblemDetails
+            {
+                Title = "Product catalogue conflict",
+                Detail = exception.Message,
+                Status = StatusCodes.Status409Conflict
+            });
+        }
+        catch (ArgumentException exception)
+        {
+            return BadRequest(new ProblemDetails
+            {
+                Title = "Invalid product details",
+                Detail = exception.Message,
+                Status = StatusCodes.Status400BadRequest
+            });
+        }
+    }
+
+    /// <summary>Deactivates a product without deleting its related history.</summary>
+    [HttpDelete("{franchiseId}/{productId}")]
+    [Authorize(Roles = "Admin")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status412PreconditionFailed)]
+    public async Task<IActionResult> Deactivate(
+        string franchiseId,
+        string productId,
+        [Required, FromHeader(Name = "If-Match")] string? ifMatch,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(ifMatch))
+            return BadRequest(new ProblemDetails
+            {
+                Title = "Missing If-Match header",
+                Detail = "Supply the product ETag returned by the administrative product listing.",
+                Status = StatusCodes.Status400BadRequest
+            });
+
+        try
+        {
+            var product = await _deactivateProductHandler.Handle(
+                new DeactivateProductCommand(franchiseId, productId, ifMatch),
+                cancellationToken);
+            if (!string.IsNullOrWhiteSpace(product.ETag))
+                Response.Headers.ETag = FormatETag(product.ETag);
+            return NoContent();
+        }
+        catch (KeyNotFoundException exception)
+        {
+            return NotFound(new ProblemDetails
+            {
+                Title = "Product not found",
+                Detail = exception.Message,
+                Status = StatusCodes.Status404NotFound
+            });
+        }
+        catch (StaleWriteException exception)
+        {
+            return StatusCode(StatusCodes.Status412PreconditionFailed, new ProblemDetails
+            {
+                Title = "Product was modified",
+                Detail = exception.Message,
+                Status = StatusCodes.Status412PreconditionFailed
+            });
+        }
+        catch (ArgumentException exception)
+        {
+            return BadRequest(new ProblemDetails
+            {
+                Title = "Invalid product identifier",
+                Detail = exception.Message,
+                Status = StatusCodes.Status400BadRequest
+            });
+        }
     }
 
     /// <summary>
@@ -155,7 +372,8 @@ public sealed class ProductsController : ControllerBase
                     ifMatch,
                     request.ChangeReason),
                 cancellationToken);
-            Response.Headers.ETag = $"\"{product.ETag}\"";
+            if (!string.IsNullOrWhiteSpace(product.ETag))
+                Response.Headers.ETag = FormatETag(product.ETag);
             return Ok(await ToResponseAsync(product, cancellationToken));
         }
         catch (KeyNotFoundException exception)
@@ -271,4 +489,7 @@ public sealed class ProductsController : ControllerBase
             product.ImageUrl,
             product.ETag);
     }
+
+    private static string FormatETag(string etag) =>
+        $"\"{etag.Trim().Trim('"')}\"";
 }

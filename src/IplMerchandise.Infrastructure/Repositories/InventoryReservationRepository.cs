@@ -117,7 +117,10 @@ public sealed class InventoryReservationRepository : IInventoryReservationReposi
         var current = await ReadReservationDocumentAsync(reservation.FranchiseId, reservation.Id, cancellationToken);
         if (current.Status == InventoryReservationStatus.Restocked)
         {
-            await WriteAuditOnceAsync(reservation, "Restock", cancellationToken);
+            if (current.RestockPreviousQuantity.HasValue && current.RestockNewQuantity.HasValue)
+                await WriteCancellationInventoryAuditOnceAsync(current, cancellationToken);
+            else
+                await WriteAuditOnceAsync(reservation, "Restock", cancellationToken);
             return;
         }
         if (current.Status != InventoryReservationStatus.Committed)
@@ -129,15 +132,20 @@ public sealed class InventoryReservationRepository : IInventoryReservationReposi
         domain.RestoreCommittedStock(current.Quantity);
         var reservationDomain = ToDomain(current);
         reservationDomain.MarkRestocked();
+        var reservationDocument = ToReservationDocument(reservationDomain);
+        reservationDocument.RestockPreviousQuantity = inventory.OnHandQuantity;
+        reservationDocument.RestockNewQuantity = domain.OnHandQuantity;
         var batch = _inventoryContainer.CreateTransactionalBatch(new PartitionKey(reservation.FranchiseId))
             .ReplaceItem(inventory.Id, ToInventoryDocument(domain, inventory.ETag), new TransactionalBatchItemRequestOptions { IfMatchEtag = inventory.ETag })
-            .ReplaceItem(current.Id, ToReservationDocument(reservationDomain), new TransactionalBatchItemRequestOptions { IfMatchEtag = current.ETag });
+            .ReplaceItem(current.Id, reservationDocument, new TransactionalBatchItemRequestOptions { IfMatchEtag = current.ETag });
         using var response = await batch.ExecuteAsync(cancellationToken);
         if (response.StatusCode == System.Net.HttpStatusCode.PreconditionFailed)
             throw new StaleWriteException("Inventory changed concurrently while restoring cancelled-order stock.");
         ThrowBatchFailure(response, "restore cancelled-order inventory");
+        current.RestockPreviousQuantity = inventory.OnHandQuantity;
+        current.RestockNewQuantity = domain.OnHandQuantity;
         reservation.MarkRestocked();
-        await WriteAuditOnceAsync(reservation, "Restock", cancellationToken);
+        await WriteCancellationInventoryAuditOnceAsync(current, cancellationToken);
     }
 
     /// <inheritdoc />
@@ -199,6 +207,34 @@ public sealed class InventoryReservationRepository : IInventoryReservationReposi
         try
         {
             await _auditContainer.CreateItemAsync(audit, new PartitionKey(reservation.FranchiseId), cancellationToken: cancellationToken);
+        }
+        catch (CosmosException exception) when (exception.StatusCode == System.Net.HttpStatusCode.Conflict)
+        {
+        }
+    }
+
+    private async Task WriteCancellationInventoryAuditOnceAsync(ReservationDocument reservation, CancellationToken cancellationToken)
+    {
+        var audit = new CancellationInventoryAuditDocument
+        {
+            Id = $"{reservation.Id}-order-cancellation",
+            FranchiseId = reservation.FranchiseId,
+            ProductId = reservation.ProductId,
+            VariantId = reservation.VariantId,
+            PreviousQuantity = reservation.RestockPreviousQuantity!.Value,
+            NewQuantity = reservation.RestockNewQuantity!.Value,
+            ChangeReason = InventoryChangeReason.OrderCancellation,
+            Remarks = "Committed stock restored after order cancellation.",
+            ReferenceId = reservation.OrderId,
+            ChangedBy = "system",
+            ChangedAtUtc = DateTime.UtcNow
+        };
+        try
+        {
+            await _auditContainer.CreateItemAsync(
+                audit,
+                new PartitionKey(reservation.FranchiseId),
+                cancellationToken: cancellationToken);
         }
         catch (CosmosException exception) when (exception.StatusCode == System.Net.HttpStatusCode.Conflict)
         {
@@ -307,8 +343,38 @@ public sealed class InventoryReservationRepository : IInventoryReservationReposi
         public DateTime UpdatedAtUtc { get; set; }
         [JsonProperty("expiresAtUtc")]
         public DateTime? ExpiresAtUtc { get; set; }
+        [JsonProperty("restockPreviousQuantity")]
+        public int? RestockPreviousQuantity { get; set; }
+        [JsonProperty("restockNewQuantity")]
+        public int? RestockNewQuantity { get; set; }
         [JsonProperty("_etag", NullValueHandling = NullValueHandling.Ignore)]
         public string? ETag { get; set; }
+    }
+
+    private sealed class CancellationInventoryAuditDocument
+    {
+        [JsonProperty("id")]
+        public string Id { get; set; } = string.Empty;
+        [JsonProperty("franchiseId")]
+        public string FranchiseId { get; set; } = string.Empty;
+        [JsonProperty("productId")]
+        public string ProductId { get; set; } = string.Empty;
+        [JsonProperty("variantId")]
+        public string VariantId { get; set; } = string.Empty;
+        [JsonProperty("previousQuantity")]
+        public int PreviousQuantity { get; set; }
+        [JsonProperty("newQuantity")]
+        public int NewQuantity { get; set; }
+        [JsonProperty("changeReason")]
+        public InventoryChangeReason ChangeReason { get; set; }
+        [JsonProperty("remarks")]
+        public string Remarks { get; set; } = string.Empty;
+        [JsonProperty("referenceId")]
+        public string ReferenceId { get; set; } = string.Empty;
+        [JsonProperty("changedBy")]
+        public string ChangedBy { get; set; } = string.Empty;
+        [JsonProperty("changedAtUtc")]
+        public DateTime ChangedAtUtc { get; set; }
     }
 
     private sealed class ReservationAuditDocument

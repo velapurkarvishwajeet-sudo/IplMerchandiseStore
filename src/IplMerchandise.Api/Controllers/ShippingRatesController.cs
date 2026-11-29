@@ -39,6 +39,41 @@ public sealed class ShippingRatesController : ControllerBase
         return Ok(rates.Select(Map).ToList());
     }
 
+    /// <summary>Lists a filtered page of shipping rates for the administrative table.</summary>
+    [HttpGet("admin/page")]
+    [Authorize(Roles = "Admin")]
+    [ProducesResponseType(typeof(PagedResponse<ShippingRateResponse>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    public async Task<ActionResult<PagedResponse<ShippingRateResponse>>> GetAdminPage(
+        [FromQuery] int pageSize = 10,
+        [FromQuery] string? continuationToken = null,
+        [FromQuery] string? search = null,
+        [FromQuery] bool? isActive = null,
+        CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            var page = await _listHandler.HandleAdminPage(
+                pageSize,
+                continuationToken,
+                search,
+                isActive,
+                cancellationToken);
+            return Ok(new PagedResponse<ShippingRateResponse>(
+                page.Items.Select(Map).ToArray(),
+                page.ContinuationToken));
+        }
+        catch (ArgumentException exception)
+        {
+            return BadRequest(new ProblemDetails
+            {
+                Title = "Invalid administrative shipping rates query",
+                Detail = exception.Message,
+                Status = StatusCodes.Status400BadRequest
+            });
+        }
+    }
+
     /// <summary>Gets a shipping rate by Indian state or territory code.</summary>
     [HttpGet("{stateCode}")]
     [ProducesResponseType(typeof(ShippingRateResponse), StatusCodes.Status200OK)]

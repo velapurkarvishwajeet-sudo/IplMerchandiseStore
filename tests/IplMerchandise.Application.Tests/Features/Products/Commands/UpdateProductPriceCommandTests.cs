@@ -28,6 +28,23 @@ public sealed class UpdateProductPriceCommandTests
     }
 
     [Fact]
+    public async Task Handle_ShouldAcceptQuotedCosmosETag()
+    {
+        var product = CreateProduct();
+        product.SetETag("\"etag-v1\"");
+        var productRepository = new FakeProductRepository(product);
+        var auditRepository = new FakePriceAuditRepository();
+        var handler = new UpdateProductPriceCommandHandler(productRepository, auditRepository);
+
+        var updated = await handler.Handle(new UpdateProductPriceCommand(
+            "MI", product.Id, 1499m, "admin-user-1", "\"etag-v1\""));
+
+        Assert.Equal(1499m, updated.Price);
+        Assert.Same(product, productRepository.SavedProduct);
+        Assert.Single(auditRepository.Audits);
+    }
+
+    [Fact]
     public async Task Handle_ShouldRejectStaleEtagWithoutSavingOrAuditing()
     {
         var product = CreateProduct();

@@ -490,6 +490,24 @@ paths:
         '400': { $ref: '#/components/responses/Problem' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+  /api/v1/admin/orders:
+    get:
+      operationId: listOrdersForAdminV1
+      summary: List orders for administrative fulfilment
+      description: Requires the Admin role. Orders are stably ordered by placed date and ID; the continuation token must be reused with the same status, search, customer and sortDirection filters.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: pageSize, in: query, description: Defaults to 20; hard maximum is 100., schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+        - { name: continuationToken, in: query, description: Opaque Cosmos cursor. Reuse unchanged with all filters and sortDirection., schema: { type: string, maxLength: 8192 } }
+        - { name: status, in: query, description: Filter by numeric order status., schema: { type: integer, enum: [0, 1, 2, 3, 4, 5, 6] } }
+        - { name: search, in: query, description: Case-insensitive partial match against order ID, order number or customer ID., schema: { type: string, maxLength: 100 } }
+        - { name: customer, in: query, description: Case-insensitive partial match against the saved customer name or customer ID., schema: { type: string, maxLength: 100 } }
+        - { name: sortDirection, in: query, description: Sort by placed date and order ID., schema: { type: string, enum: [asc, desc], default: desc } }
+      responses:
+        '200': { description: Filtered order page, content: { application/json: { schema: { $ref: '#/components/schemas/OrderListingResponse' } } } }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
   /api/v1/admin/orders/{customerId}/{orderId}/status/{status}:
     post:
       operationId: updateOrderStatusV1
@@ -855,7 +873,7 @@ components:
       description: Full order resource; COD payment status stays pending until an authorized collection process records payment.
       properties:
         id: { type: string, format: uuid }
-        orderNumber: { type: string }
+        orderNumber: { type: string, description: New orders use the IPL-YYYYMMDD- prefix followed by 10 uppercase alphanumeric characters; existing orders retain their original format. }
         customerId: { type: string, format: uuid }
         items: { type: array, items: { $ref: '#/components/schemas/OrderItemResponse' } }
         shippingAddress: { $ref: '#/components/schemas/OrderShippingAddressResponse' }

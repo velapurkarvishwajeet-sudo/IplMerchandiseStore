@@ -15,7 +15,7 @@ public sealed class AdjustInventoryStockCommandTests
         var handler = CreateHandler(repository);
 
         await Assert.ThrowsAsync<StaleWriteException>(() => handler.Handle(CreateCommand(
-            quantityChange: 50,
+            onHandQuantity: 150,
             changeReason: InventoryChangeReason.InitialStock)));
 
         Assert.Empty(repository.InventoryItems);
@@ -23,14 +23,14 @@ public sealed class AdjustInventoryStockCommandTests
     }
 
     [Fact]
-    public async Task Handle_Should_Add_Stock_To_Existing_Inventory()
+    public async Task Handle_Should_Set_OnHandQuantity_For_Existing_Inventory()
     {
         var repository = new FakeInventoryRepository();
         repository.AddExistingInventory(CreateInventory(100));
 
         var handler = CreateHandler(repository);
 
-        await handler.Handle(CreateCommand(quantityChange: 50));
+        await handler.Handle(CreateCommand(onHandQuantity: 150));
 
         var inventory = Assert.Single(repository.InventoryItems);
         var audit = Assert.Single(repository.Audits);
@@ -41,7 +41,7 @@ public sealed class AdjustInventoryStockCommandTests
     }
 
     [Fact]
-    public async Task Handle_Should_Remove_Stock_From_Existing_Inventory()
+    public async Task Handle_Should_Replace_OnHandQuantity_When_Reducing_Stock()
     {
         var repository = new FakeInventoryRepository();
         repository.AddExistingInventory(CreateInventory(100));
@@ -49,7 +49,7 @@ public sealed class AdjustInventoryStockCommandTests
         var handler = CreateHandler(repository);
 
         await handler.Handle(CreateCommand(
-            quantityChange: -20,
+            onHandQuantity: 80,
             changeReason: InventoryChangeReason.DamagedStock));
 
         var inventory = Assert.Single(repository.InventoryItems);
@@ -62,7 +62,7 @@ public sealed class AdjustInventoryStockCommandTests
     }
 
     [Fact]
-    public async Task Handle_Should_Preserve_Reserved_Quantity_When_Adding_Stock()
+    public async Task Handle_Should_Preserve_Reserved_Quantity_When_Replacing_OnHand()
     {
         var repository = new FakeInventoryRepository();
         repository.AddExistingInventory(CreateInventory(
@@ -71,7 +71,7 @@ public sealed class AdjustInventoryStockCommandTests
 
         var handler = CreateHandler(repository);
 
-        await handler.Handle(CreateCommand(quantityChange: 30));
+        await handler.Handle(CreateCommand(onHandQuantity: 130));
 
         var inventory = Assert.Single(repository.InventoryItems);
 
@@ -91,7 +91,7 @@ public sealed class AdjustInventoryStockCommandTests
         var handler = CreateHandler(repository, editionSize: 10);
 
         await Assert.ThrowsAsync<InvalidOperationException>(
-            () => handler.Handle(CreateCommand(quantityChange: 2)));
+            () => handler.Handle(CreateCommand(onHandQuantity: 6)));
 
         Assert.Equal(4, inventory.OnHandQuantity);
         Assert.Equal(9, inventory.TotalProducedQuantity);
@@ -109,7 +109,7 @@ public sealed class AdjustInventoryStockCommandTests
         var handler = CreateHandler(repository);
 
         await Assert.ThrowsAsync<InvalidOperationException>(
-            () => handler.Handle(CreateCommand(quantityChange: -90)));
+            () => handler.Handle(CreateCommand(onHandQuantity: 10)));
 
         Assert.Equal(100, repository.InventoryItems.Single().OnHandQuantity);
         Assert.Empty(repository.Audits);
@@ -124,29 +124,45 @@ public sealed class AdjustInventoryStockCommandTests
         var handler = CreateHandler(repository);
 
         await Assert.ThrowsAsync<StaleWriteException>(
-            () => handler.Handle(CreateCommand(quantityChange: 10, expectedETag: "stale-etag")));
+            () => handler.Handle(CreateCommand(onHandQuantity: 110, expectedETag: "stale-etag")));
 
         Assert.Equal(100, inventory.OnHandQuantity);
         Assert.Empty(repository.Audits);
     }
 
     [Fact]
-    public async Task Handle_Should_Reject_Zero_QuantityChange()
+    public async Task Handle_Should_Set_OnHandQuantity_To_Zero_When_Unreserved()
     {
-        var handler = CreateHandler();
+        var repository = new FakeInventoryRepository();
+        repository.AddExistingInventory(CreateInventory(100));
+        var handler = CreateHandler(repository);
 
-        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(
-            () => handler.Handle(CreateCommand(quantityChange: 0)));
+        await handler.Handle(CreateCommand(onHandQuantity: 0));
+
+        Assert.Equal(0, repository.InventoryItems.Single().OnHandQuantity);
+        Assert.Equal(0, repository.Audits.Single().NewQuantity);
     }
 
     [Fact]
-    public async Task Handle_Should_Reject_IntMinValue_QuantityChange()
+    public async Task Handle_Should_Reject_Negative_OnHandQuantity()
     {
         var handler = CreateHandler();
 
         await Assert.ThrowsAsync<ArgumentOutOfRangeException>(
-            () => handler.Handle(
-                CreateCommand(quantityChange: int.MinValue)));
+            () => handler.Handle(CreateCommand(onHandQuantity: -1)));
+    }
+
+    [Fact]
+    public async Task Handle_Should_NotChangeInventoryOrCreateAudit_WhenTargetIsUnchanged()
+    {
+        var repository = new FakeInventoryRepository();
+        repository.AddExistingInventory(CreateInventory(100));
+        var handler = CreateHandler(repository);
+
+        await handler.Handle(CreateCommand(onHandQuantity: 100));
+
+        Assert.Equal(100, repository.InventoryItems.Single().OnHandQuantity);
+        Assert.Empty(repository.Audits);
     }
 
     [Fact]
@@ -234,7 +250,7 @@ public sealed class AdjustInventoryStockCommandTests
         string franchiseId = "MI",
         string productId = "PRODUCT-001",
         string variantId = "VARIANT-001",
-        int quantityChange = 50,
+        int onHandQuantity = 150,
         InventoryChangeReason changeReason = InventoryChangeReason.ManualAdjustment,
         string changedBy = "admin-001",
         string expectedETag = "etag-1")
@@ -243,7 +259,7 @@ public sealed class AdjustInventoryStockCommandTests
             franchiseId,
             productId,
             variantId,
-            quantityChange,
+            onHandQuantity,
             changeReason,
             changedBy,
             expectedETag,
@@ -285,6 +301,13 @@ public sealed class AdjustInventoryStockCommandTests
         }
 
         public Task AddAsync(
+            Franchise franchise,
+            CancellationToken cancellationToken = default)
+        {
+            throw new NotSupportedException();
+        }
+
+        public Task<bool> UpdateAsync(
             Franchise franchise,
             CancellationToken cancellationToken = default)
         {

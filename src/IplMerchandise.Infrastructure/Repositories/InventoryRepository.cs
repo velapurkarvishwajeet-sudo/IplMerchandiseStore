@@ -151,6 +151,65 @@ public sealed class InventoryRepository : IInventoryRepository
         return inventoryItems;
     }
 
+    /// <inheritdoc />
+    public async Task<CursorListingPage<InventoryItem>> GetByFranchisePageAsync(
+        string franchiseId,
+        int pageSize,
+        string? continuationToken,
+        string? search,
+        IReadOnlyCollection<string> matchingProductIds,
+        IReadOnlyCollection<string> matchingVariantIds,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(franchiseId);
+        ArgumentNullException.ThrowIfNull(matchingProductIds);
+        ArgumentNullException.ThrowIfNull(matchingVariantIds);
+        if (pageSize is < 1 or > 50)
+            throw new ArgumentOutOfRangeException(nameof(pageSize), "Page size must be between 1 and 50.");
+
+        var query = _inventoryContainer
+            .GetItemLinqQueryable<InventoryDocument>(
+                continuationToken: continuationToken,
+                requestOptions: new QueryRequestOptions
+                {
+                    PartitionKey = new PartitionKey(franchiseId),
+                    MaxItemCount = pageSize
+                })
+            .Where(item =>
+                item.DocumentType == InventoryItemDocumentType &&
+                item.FranchiseId == franchiseId);
+
+        if (!string.IsNullOrWhiteSpace(search))
+        {
+            var normalizedSearch = search.Trim().ToLowerInvariant();
+            var matchingProducts = matchingProductIds.ToArray();
+            var matchingVariants = matchingVariantIds.ToArray();
+            query = query.Where(item =>
+                item.ProductId.ToLower().Contains(normalizedSearch) ||
+                item.VariantId.ToLower().Contains(normalizedSearch) ||
+                matchingProducts.Contains(item.ProductId) ||
+                matchingVariants.Contains(item.VariantId));
+        }
+
+        using var iterator = query.OrderBy(item => item.ProductId).ThenBy(item => item.VariantId).ToFeedIterator();
+        if (!iterator.HasMoreResults)
+            return new CursorListingPage<InventoryItem>([], null);
+
+        FeedResponse<InventoryDocument> response;
+        try
+        {
+            response = await iterator.ReadNextAsync(cancellationToken);
+        }
+        catch (CosmosException exception) when (exception.StatusCode == System.Net.HttpStatusCode.BadRequest)
+        {
+            throw new ArgumentException("The continuation token is invalid or does not match the supplied filters.", nameof(continuationToken), exception);
+        }
+
+        return new CursorListingPage<InventoryItem>(
+            response.Select(ToDomain).ToArray(),
+            response.ContinuationToken);
+    }
+
     private static InventoryDocument ToDocument(InventoryItem inventoryItem)
     {
         return new InventoryDocument

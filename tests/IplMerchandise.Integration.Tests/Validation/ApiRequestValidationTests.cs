@@ -14,7 +14,13 @@ public sealed class ApiRequestValidationTests
     [InlineData(11)]
     public void AddCartItemRequest_ShouldRejectQuantityOutsideOneToTen(int quantity)
     {
-        var request = new AddCartItemRequest("MI", "product-1", "variant-1", quantity);
+        var request = new AddCartItemRequest
+        {
+            FranchiseId = "MI",
+            ProductId = "product-1",
+            VariantId = "variant-1",
+            Quantity = quantity
+        };
 
         Assert.False(IsValid(request));
     }
@@ -24,7 +30,13 @@ public sealed class ApiRequestValidationTests
     [InlineData(10)]
     public void AddCartItemRequest_ShouldAcceptQuantityBoundaries(int quantity)
     {
-        var request = new AddCartItemRequest("MI", "product-1", "variant-1", quantity);
+        var request = new AddCartItemRequest
+        {
+            FranchiseId = "MI",
+            ProductId = "product-1",
+            VariantId = "variant-1",
+            Quantity = quantity
+        };
 
         Assert.True(IsValid(request));
     }
@@ -34,7 +46,7 @@ public sealed class ApiRequestValidationTests
     [InlineData(11)]
     public void UpdateCartItemQuantityRequest_ShouldRejectQuantityOutsideOneToTen(int quantity)
     {
-        var request = new UpdateCartItemQuantityRequest(quantity);
+        var request = new UpdateCartItemQuantityRequest { Quantity = quantity };
 
         Assert.False(IsValid(request));
     }
@@ -44,7 +56,7 @@ public sealed class ApiRequestValidationTests
     [InlineData(10)]
     public void UpdateCartItemQuantityRequest_ShouldAcceptQuantityBoundaries(int quantity)
     {
-        var request = new UpdateCartItemQuantityRequest(quantity);
+        var request = new UpdateCartItemQuantityRequest { Quantity = quantity };
 
         Assert.True(IsValid(request));
     }
@@ -160,6 +172,29 @@ public sealed class ApiRequestValidationTests
         Assert.True(IsValid(request));
     }
 
+    [Theory]
+    [InlineData("Scarf")]
+    [InlineData("Collectible")]
+    public void UpdateProductRequest_ShouldAllowPreservingExistingProductTypes(string productType)
+    {
+        var request = new UpdateProductRequest
+        {
+            Name = "Existing merchandise",
+            ProductType = productType,
+            Price = 199.99m,
+            Variants =
+            [
+                new CreateProductVariantRequest
+                {
+                    Id = "c1c37bc2-3cb6-4f2f-9f7a-74f29d0a11a6",
+                    SKU = "MI-EXISTING"
+                }
+            ]
+        };
+
+        Assert.True(IsValid(request));
+    }
+
     [Fact]
     public void UpdateProductPriceRequest_ShouldRejectPriceWithMoreThanTwoDecimalPlaces()
     {
@@ -192,8 +227,38 @@ public sealed class ApiRequestValidationTests
             FranchiseId = "MI",
             ProductId = "product-1",
             VariantId = "variant-1",
-            QuantityChange = 1,
+            OnHandQuantity = 1,
             ChangeReason = (InventoryChangeReason)999
+        };
+
+        Assert.False(IsValid(request));
+    }
+
+    [Fact]
+    public void AdjustInventoryStockRequest_ShouldAcceptZeroOnHandQuantity()
+    {
+        var request = new AdjustInventoryStockRequest
+        {
+            FranchiseId = "MI",
+            ProductId = "product-1",
+            VariantId = "variant-1",
+            OnHandQuantity = 0,
+            ChangeReason = InventoryChangeReason.ManualAdjustment
+        };
+
+        Assert.True(IsValid(request));
+    }
+
+    [Fact]
+    public void AdjustInventoryStockRequest_ShouldRejectNegativeOnHandQuantity()
+    {
+        var request = new AdjustInventoryStockRequest
+        {
+            FranchiseId = "MI",
+            ProductId = "product-1",
+            VariantId = "variant-1",
+            OnHandQuantity = -1,
+            ChangeReason = InventoryChangeReason.ManualAdjustment
         };
 
         Assert.False(IsValid(request));

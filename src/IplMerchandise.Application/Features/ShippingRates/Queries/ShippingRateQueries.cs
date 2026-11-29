@@ -1,5 +1,7 @@
 using IplMerchandise.Application.Abstractions.Persistence;
 using IplMerchandise.Domain.Entities;
+using System.Globalization;
+using System.Text;
 
 namespace IplMerchandise.Application.Features.ShippingRates.Queries;
 
@@ -31,4 +33,68 @@ public sealed class ListShippingRatesQueryHandler(IShippingRateRepository reposi
         ArgumentNullException.ThrowIfNull(query);
         return await repository.GetAllAsync(query.ActiveOnly, cancellationToken);
     }
+
+    /// <summary>Lists a filtered page for the administrative shipping rates table.</summary>
+    public async Task<CursorListingPage<ShippingRate>> HandleAdminPage(
+        int pageSize,
+        string? continuationToken,
+        string? search,
+        bool? isActive,
+        CancellationToken cancellationToken = default)
+    {
+        if (pageSize is < 1 or > 50)
+            throw new ArgumentOutOfRangeException(nameof(pageSize), "Page size must be between 1 and 50.");
+        if (continuationToken?.Length > 128)
+            throw new ArgumentException("The continuation token exceeds the supported length.", nameof(continuationToken));
+
+        var rates = await repository.GetAllAsync(activeOnly: false, cancellationToken);
+        IEnumerable<ShippingRate> filtered = rates;
+        if (isActive.HasValue)
+            filtered = filtered.Where(rate => rate.IsActive == isActive.Value);
+        if (!string.IsNullOrWhiteSpace(search))
+        {
+            var normalizedSearch = search.Trim();
+            filtered = filtered.Where(rate =>
+                rate.StateCode.Contains(normalizedSearch, StringComparison.OrdinalIgnoreCase) ||
+                (rate.StateName ?? string.Empty).Contains(normalizedSearch, StringComparison.OrdinalIgnoreCase));
+        }
+
+        var offset = DecodeOffset(continuationToken);
+        var results = filtered
+            .OrderBy(rate => rate.StateName, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(rate => rate.StateCode, StringComparer.OrdinalIgnoreCase)
+            .Skip(offset)
+            .Take(pageSize + 1)
+            .ToArray();
+
+        var hasMore = results.Length > pageSize;
+        var items = hasMore ? results[..pageSize] : results;
+        var nextToken = hasMore ? EncodeOffset(offset + items.Length) : null;
+        return new CursorListingPage<ShippingRate>(items, nextToken);
+    }
+
+    private static int DecodeOffset(string? continuationToken)
+    {
+        if (string.IsNullOrWhiteSpace(continuationToken))
+            return 0;
+
+        try
+        {
+            var decoded = Encoding.UTF8.GetString(Convert.FromBase64String(continuationToken));
+            if (int.TryParse(decoded, NumberStyles.None, CultureInfo.InvariantCulture, out var offset) &&
+                offset >= 0)
+            {
+                return offset;
+            }
+        }
+        catch (FormatException)
+        {
+            throw new ArgumentException("The continuation token is invalid.", nameof(continuationToken));
+        }
+
+        throw new ArgumentException("The continuation token is invalid.", nameof(continuationToken));
+    }
+
+    private static string EncodeOffset(int offset) =>
+        Convert.ToBase64String(Encoding.UTF8.GetBytes(offset.ToString(CultureInfo.InvariantCulture)));
 }

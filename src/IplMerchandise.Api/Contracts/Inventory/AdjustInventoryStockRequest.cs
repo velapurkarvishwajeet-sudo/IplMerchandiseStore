@@ -31,10 +31,10 @@ public sealed class AdjustInventoryStockRequest
     public string VariantId { get; set; } = string.Empty;
 
     /// <summary>
-    /// Gets or sets the signed quantity change. Positive adds stock; negative removes stock.
+    /// Gets or sets the target on-hand quantity after adjustment.
     /// </summary>
-    [Range(-1000000, 1000000)]
-    public int QuantityChange { get; set; }
+    [Range(0, 1000000)]
+    public required int OnHandQuantity { get; set; }
 
     /// <summary>
     /// Gets or sets the reason for the stock adjustment.

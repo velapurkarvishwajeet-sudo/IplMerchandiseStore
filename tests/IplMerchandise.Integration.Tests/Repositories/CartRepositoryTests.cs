@@ -125,6 +125,35 @@ public sealed class CartRepositoryTests : IDisposable
     }
 
     [Fact]
+    public async Task Should_Persist_An_Empty_Cart_After_Clear()
+    {
+        var customerId = Guid.NewGuid().ToString();
+        var cart = CreateCart(customerId);
+
+        try
+        {
+            cart.AddItem("PRODUCT-001", "VARIANT-001", 1, 1999m, 10);
+            await _repository.AddAsync(cart);
+
+            var persistedCart = await _repository.GetByCustomerIdAsync(customerId);
+            Assert.NotNull(persistedCart);
+
+            persistedCart.Clear();
+            await _repository.SaveAsync(persistedCart);
+
+            var clearedCart = await _repository.GetByCustomerIdAsync(customerId);
+            Assert.NotNull(clearedCart);
+            Assert.Empty(clearedCart.Items);
+            Assert.Equal(0, clearedCart.TotalQuantity);
+            Assert.Equal(0m, clearedCart.TotalAmount);
+        }
+        finally
+        {
+            await DeleteCartAsync(cart.Id, customerId);
+        }
+    }
+
+    [Fact]
     public async Task Should_Preserve_Item_Price_And_Inventory_Snapshots()
     {
         var customerId = Guid.NewGuid().ToString();

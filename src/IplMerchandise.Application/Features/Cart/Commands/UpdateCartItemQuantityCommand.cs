@@ -18,6 +18,7 @@ public sealed record UpdateCartItemQuantityCommand(
 public sealed class UpdateCartItemQuantityCommandHandler
 {
     private readonly ICartRepository _cartRepository;
+    private readonly ICartMutationLock _cartMutationLock;
     private readonly IProductRepository _productRepository;
     private readonly IInventoryRepository _inventoryRepository;
 
@@ -26,13 +27,16 @@ public sealed class UpdateCartItemQuantityCommandHandler
     /// </summary>
     public UpdateCartItemQuantityCommandHandler(
         ICartRepository cartRepository,
+        ICartMutationLock cartMutationLock,
         IProductRepository productRepository,
         IInventoryRepository inventoryRepository)
     {
         ArgumentNullException.ThrowIfNull(cartRepository);
+        ArgumentNullException.ThrowIfNull(cartMutationLock);
         ArgumentNullException.ThrowIfNull(productRepository);
         ArgumentNullException.ThrowIfNull(inventoryRepository);
         _cartRepository = cartRepository;
+        _cartMutationLock = cartMutationLock;
         _productRepository = productRepository;
         _inventoryRepository = inventoryRepository;
     }
@@ -48,6 +52,9 @@ public sealed class UpdateCartItemQuantityCommandHandler
         ArgumentException.ThrowIfNullOrWhiteSpace(command.CustomerId);
         ArgumentException.ThrowIfNullOrWhiteSpace(command.VariantId);
 
+        await using var mutationLock = await _cartMutationLock.AcquireAsync(
+            command.CustomerId,
+            cancellationToken);
         var cart = await _cartRepository.GetByCustomerIdAsync(
             command.CustomerId,
             cancellationToken);
@@ -59,7 +66,7 @@ public sealed class UpdateCartItemQuantityCommandHandler
         if (!string.IsNullOrWhiteSpace(command.RequestId) && cart.HasMutation(command.RequestId, fingerprint))
             return;
         if (command.ExpectedETag is not null &&
-            !string.Equals(cart.ETag, command.ExpectedETag, StringComparison.Ordinal))
+            !CartETag.Matches(cart.ETag, command.ExpectedETag))
             throw new StaleWriteException("The cart ETag is stale; reload the cart before retrying.");
 
         var cartItem = cart.Items.FirstOrDefault(item => item.VariantId == command.VariantId)

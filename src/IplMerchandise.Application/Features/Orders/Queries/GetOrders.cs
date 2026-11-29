@@ -1,5 +1,6 @@
 using IplMerchandise.Application.Abstractions.Persistence;
 using IplMerchandise.Domain.Entities;
+using IplMerchandise.Domain.Enums;
 
 namespace IplMerchandise.Application.Features.Orders.Queries;
 
@@ -47,5 +48,48 @@ public sealed class GetOrderByIdQueryHandler(IOrderRepository orderRepository)
         ArgumentException.ThrowIfNullOrWhiteSpace(query.OrderId);
         var order = await orderRepository.GetByIdAsync(query.CustomerId, query.OrderId, cancellationToken);
         return order?.CustomerId == query.CustomerId ? order : null;
+    }
+}
+
+/// <summary>Requests a filtered order page for the Admin console.</summary>
+public sealed record GetAdminOrdersQuery(
+    int PageSize,
+    string? ContinuationToken,
+    OrderStatus? Status,
+    string? Search,
+    string? CustomerFilter = null,
+    string SortDirection = "desc");
+
+/// <summary>Handles administrative order listing.</summary>
+public sealed class GetAdminOrdersQueryHandler(IOrderRepository orderRepository)
+{
+    /// <summary>Gets one bounded, newest-first order page.</summary>
+    public Task<OrderListingPage> Handle(
+        GetAdminOrdersQuery query,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(query);
+        if (query.PageSize is < 1 or > 50)
+            throw new ArgumentOutOfRangeException(nameof(query.PageSize), "Page size must be between 1 and 50.");
+        if (query.ContinuationToken?.Length > 8192)
+            throw new ArgumentException("The continuation token exceeds the supported length.", nameof(query.ContinuationToken));
+        if (query.Search?.Length > 100)
+            throw new ArgumentException("Search cannot exceed 100 characters.", nameof(query.Search));
+        if (query.CustomerFilter?.Length > 100)
+            throw new ArgumentException("Customer filter cannot exceed 100 characters.", nameof(query.CustomerFilter));
+        if (query.Status.HasValue && !Enum.IsDefined(query.Status.Value))
+            throw new ArgumentOutOfRangeException(nameof(query.Status));
+        var sortAscending = string.Equals(query.SortDirection, "asc", StringComparison.OrdinalIgnoreCase);
+        if (!sortAscending && !string.Equals(query.SortDirection, "desc", StringComparison.OrdinalIgnoreCase))
+            throw new ArgumentException("Sort direction must be 'asc' or 'desc'.", nameof(query.SortDirection));
+
+        return orderRepository.GetAdminPageAsync(
+            query.PageSize,
+            query.ContinuationToken,
+            query.Status,
+            query.Search,
+            query.CustomerFilter,
+            sortAscending,
+            cancellationToken);
     }
 }

@@ -145,6 +145,17 @@ public sealed class StarterCatalogSeederTests
             return Task.CompletedTask;
         }
 
+        public Task<bool> UpdateAsync(Franchise franchise, CancellationToken cancellationToken = default)
+        {
+            var existing = Items.FirstOrDefault(item => item.Value.Id == franchise.Id);
+            if (existing.Equals(default(KeyValuePair<string, Franchise>)))
+                return Task.FromResult(false);
+
+            Items.Remove(existing.Key);
+            Items[franchise.Code] = franchise;
+            return Task.FromResult(true);
+        }
+
         public Task<IReadOnlyList<Franchise>> GetAllAsync(bool activeOnly = false, CancellationToken cancellationToken = default)
         {
             IReadOnlyList<Franchise> result = Items.Values

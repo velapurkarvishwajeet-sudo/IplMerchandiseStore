@@ -1,4 +1,6 @@
 
+using System.Text;
+using System.Text.Json;
 using IplMerchandise.Domain.Entities;
 using IplMerchandise.Infrastructure.Repositories;
 using Microsoft.Azure.Cosmos;
@@ -73,6 +75,46 @@ public sealed class ProductRepositoryTests
         finally
         {
             await DeleteProductAsync(product.Id, product.FranchiseId);
+        }
+    }
+
+    [Fact]
+    public async Task GetPageAsync_Should_Return_Legacy_Product_Documents_Without_DocumentType()
+    {
+        var franchiseId = "MI";
+        var productId = Guid.NewGuid().ToString();
+        var variantId = Guid.NewGuid().ToString();
+        var legacyProduct = new
+        {
+            id = productId,
+            franchiseId,
+            name = "Legacy Mumbai Indians Jersey",
+            description = "Legacy product document without a discriminator",
+            productType = "Jersey",
+            variants = new[]
+            {
+                new { id = variantId, sku = $"MI-LEGACY-{Guid.NewGuid():N}", size = "M", editionSize = (int?)null, isActive = true }
+            },
+            price = 1999m,
+            isActive = true,
+            createdAtUtc = DateTime.UtcNow,
+            updatedAtUtc = DateTime.UtcNow
+        };
+
+        try
+        {
+            using var stream = new MemoryStream(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(legacyProduct)));
+            using var response = await _container.CreateItemStreamAsync(stream, new PartitionKey(franchiseId));
+            Assert.True(response.IsSuccessStatusCode);
+
+            var page = await _repository.GetPageAsync(franchiseId, "Jersey", "legacy", 20, null, activeOnly: true);
+
+            var product = Assert.Single(page.Items, item => item.Id == productId);
+            Assert.Equal(legacyProduct.name, product.Name);
+        }
+        finally
+        {
+            using var response = await _container.DeleteItemStreamAsync(productId, new PartitionKey(franchiseId));
         }
     }
 

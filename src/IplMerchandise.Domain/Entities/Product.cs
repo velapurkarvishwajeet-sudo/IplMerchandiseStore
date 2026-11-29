@@ -149,6 +149,57 @@ public sealed class Product
         UpdatedAtUtc = DateTime.UtcNow;
     }
 
+    /// <summary>
+    /// Updates catalogue fields and reconciles variants without removing their history.
+    /// </summary>
+    public void UpdateForAdmin(
+        string name,
+        string? description,
+        string? imageUrl,
+        string productType,
+        decimal price,
+        bool isActive,
+        IEnumerable<ProductVariant> variants)
+    {
+        ArgumentNullException.ThrowIfNull(variants);
+        var updatedVariants = variants.ToList();
+        if (updatedVariants.Count == 0 || updatedVariants.Any(variant => variant is null))
+            throw new ArgumentException("A product must retain at least one variant.", nameof(variants));
+
+        ValidateUniqueVariants(updatedVariants);
+        var updatedVariantIds = updatedVariants
+            .Select(variant => variant.Id)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (_variants.Any(variant => !updatedVariantIds.Contains(variant.Id)))
+            throw new ArgumentException(
+                "Existing variants cannot be removed; deactivate variants that are no longer sold.",
+                nameof(variants));
+
+        UpdateDetails(name, description, productType);
+        ImageUrl = NormalizeImageUrl(imageUrl);
+        UpdatePrice(price);
+        IsActive = isActive;
+
+        foreach (var updatedVariant in updatedVariants)
+        {
+            var existingVariant = _variants.FirstOrDefault(
+                variant => variant.Id.Equals(updatedVariant.Id, StringComparison.OrdinalIgnoreCase));
+            if (existingVariant is null)
+            {
+                _variants.Add(updatedVariant);
+                continue;
+            }
+
+            existingVariant.UpdateDetails(
+                updatedVariant.SKU,
+                updatedVariant.Size,
+                updatedVariant.EditionSize,
+                updatedVariant.IsActive);
+        }
+
+        UpdatedAtUtc = DateTime.UtcNow;
+    }
+
     /// <summary>Updates the ETag returned after a successful Cosmos write.</summary>
     public void SetETag(string? etag) => ETag = etag;
 

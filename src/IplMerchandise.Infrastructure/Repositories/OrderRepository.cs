@@ -88,6 +88,64 @@ public sealed class OrderRepository : IOrderRepository
         return new OrderListingPage(response.Select(ToDomain).ToArray(), response.ContinuationToken);
     }
 
+    /// <inheritdoc />
+    public async Task<OrderListingPage> GetAdminPageAsync(
+        int pageSize,
+        string? continuationToken,
+        OrderStatus? status,
+        string? search,
+        string? customerFilter,
+        bool sortAscending,
+        CancellationToken cancellationToken = default)
+    {
+        if (pageSize is < 1 or > 50)
+            throw new ArgumentOutOfRangeException(nameof(pageSize), "Page size must be between 1 and 50.");
+
+        var query = _container.GetItemLinqQueryable<OrderDocument>(
+                continuationToken: continuationToken,
+                requestOptions: new QueryRequestOptions { MaxItemCount = pageSize })
+            .Where(order => order.CustomerId != null);
+        if (status.HasValue)
+            query = query.Where(order => order.Status == status.Value);
+        if (!string.IsNullOrWhiteSpace(search))
+        {
+            var normalizedSearch = search.Trim().ToLowerInvariant();
+            query = query.Where(order =>
+                order.Id.ToLower().Contains(normalizedSearch) ||
+                order.OrderNumber.ToLower().Contains(normalizedSearch) ||
+                order.CustomerId.ToLower().Contains(normalizedSearch));
+        }
+        if (!string.IsNullOrWhiteSpace(customerFilter))
+        {
+            var normalizedCustomer = customerFilter.Trim().ToLowerInvariant();
+            query = query.Where(order =>
+                order.CustomerId.ToLower().Contains(normalizedCustomer) ||
+                order.ShippingAddress.RecipientName.ToLower().Contains(normalizedCustomer));
+        }
+
+        var orderedQuery = sortAscending
+            ? query.OrderBy(order => order.CreatedAtUtc).ThenBy(order => order.Id)
+            : query.OrderByDescending(order => order.CreatedAtUtc).ThenByDescending(order => order.Id);
+        var iterator = orderedQuery.ToFeedIterator();
+        if (!iterator.HasMoreResults)
+            return new OrderListingPage([], null);
+
+        FeedResponse<OrderDocument> response;
+        try
+        {
+            response = await iterator.ReadNextAsync(cancellationToken);
+        }
+        catch (CosmosException exception) when (exception.StatusCode == System.Net.HttpStatusCode.BadRequest)
+        {
+            throw new ArgumentException(
+                "The continuation token is invalid or does not match the supplied order filters.",
+                nameof(continuationToken),
+                exception);
+        }
+
+        return new OrderListingPage(response.Select(ToDomain).ToArray(), response.ContinuationToken);
+    }
+
     private static OrderDocument ToDocument(Order order, IReadOnlyCollection<IplMerchandise.Domain.Entities.OrderStatusHistory> history) => new()
     {
         Id = order.Id,

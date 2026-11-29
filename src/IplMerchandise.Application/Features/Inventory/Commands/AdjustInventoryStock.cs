@@ -12,7 +12,7 @@ public sealed record AdjustInventoryStockCommand(
     string FranchiseId,
     string ProductId,
     string VariantId,
-    int QuantityChange,
+    int OnHandQuantity,
     InventoryChangeReason ChangeReason,
     string ChangedBy,
     string ExpectedETag,
@@ -58,13 +58,10 @@ public sealed class AdjustInventoryStockCommandHandler
         ArgumentException.ThrowIfNullOrWhiteSpace(command.ChangedBy);
         ArgumentException.ThrowIfNullOrWhiteSpace(command.ExpectedETag);
 
-        if (command.QuantityChange == 0 ||
-            command.QuantityChange == int.MinValue)
-        {
+        if (command.OnHandQuantity < 0)
             throw new ArgumentOutOfRangeException(
-                nameof(command.QuantityChange),
-                "Quantity change must be a non-zero, valid integer.");
-        }
+                nameof(command.OnHandQuantity),
+                "On-hand quantity cannot be negative.");
 
         if (!Enum.IsDefined(command.ChangeReason))
         {
@@ -115,14 +112,18 @@ public sealed class AdjustInventoryStockCommandHandler
             throw new StaleWriteException("Inventory changed after it was read. Reload it and retry with its current ETag.");
 
         var previousQuantity = inventoryItem.OnHandQuantity;
+        var quantityDifference = command.OnHandQuantity - previousQuantity;
+        if (quantityDifference == 0)
+            return inventoryItem.Id;
+
         inventoryItem.SetEditionSize(variant.EditionSize);
-        if (command.QuantityChange > 0)
+        if (quantityDifference > 0)
         {
-            inventoryItem.AddStock(command.QuantityChange);
+            inventoryItem.AddStock(quantityDifference);
         }
-        else
+        else if (quantityDifference < 0)
         {
-            inventoryItem.RemoveStock(Math.Abs(command.QuantityChange));
+            inventoryItem.RemoveStock(-quantityDifference);
         }
 
         var audit = new InventoryAudit(

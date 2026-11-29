@@ -2,6 +2,7 @@
 using System.ComponentModel.DataAnnotations;
 using System.Security.Claims;
 using IplMerchandise.Api.Contracts.Inventory;
+using IplMerchandise.Api.Contracts.Common;
 using IplMerchandise.Application.Features.Inventory.Commands;
 using IplMerchandise.Application.Features.Inventory.Queries;
 using IplMerchandise.Domain.Entities;
@@ -21,16 +22,19 @@ public sealed class InventoryController : ControllerBase
 {
     private readonly AdjustInventoryStockCommandHandler _adjustInventoryStockHandler;
     private readonly GetInventoryQueryHandler _getInventoryHandler;
+    private readonly GetAdminInventoryPageQueryHandler _getAdminInventoryPageHandler;
 
     /// <summary>
     /// Initializes a new instance of the InventoryController.
     /// </summary>
     public InventoryController(
         AdjustInventoryStockCommandHandler adjustInventoryStockHandler,
-        GetInventoryQueryHandler getInventoryHandler)
+        GetInventoryQueryHandler getInventoryHandler,
+        GetAdminInventoryPageQueryHandler getAdminInventoryPageHandler)
     {
         _adjustInventoryStockHandler = adjustInventoryStockHandler;
         _getInventoryHandler = getInventoryHandler;
+        _getAdminInventoryPageHandler = getAdminInventoryPageHandler;
     }
 
     /// <summary>
@@ -66,7 +70,7 @@ public sealed class InventoryController : ControllerBase
                 request.FranchiseId,
                 request.ProductId,
                 request.VariantId,
-                request.QuantityChange,
+                request.OnHandQuantity,
                 request.ChangeReason,
                 actor,
                 ifMatch,
@@ -164,6 +168,41 @@ public sealed class InventoryController : ControllerBase
             return BadRequest(new ProblemDetails
             {
                 Title = "Invalid inventory query.",
+                Detail = exception.Message,
+                Status = StatusCodes.Status400BadRequest
+            });
+        }
+    }
+
+    /// <summary>Retrieves a filtered page of inventory for the administrative table.</summary>
+    [HttpGet("admin/page")]
+    [Authorize(Roles = "Admin")]
+    [ProducesResponseType(typeof(PagedResponse<InventoryResponse>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    public async Task<ActionResult<PagedResponse<InventoryResponse>>> GetAdminPage(
+        [FromQuery] string franchiseId,
+        [FromQuery] int pageSize = 10,
+        [FromQuery] string? continuationToken = null,
+        [FromQuery] string? search = null,
+        CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            var page = await _getAdminInventoryPageHandler.Handle(
+                franchiseId,
+                pageSize,
+                continuationToken,
+                search,
+                cancellationToken);
+            return Ok(new PagedResponse<InventoryResponse>(
+                page.Items.Select(ToResponse).ToArray(),
+                page.ContinuationToken));
+        }
+        catch (ArgumentException exception)
+        {
+            return BadRequest(new ProblemDetails
+            {
+                Title = "Invalid administrative inventory query.",
                 Detail = exception.Message,
                 Status = StatusCodes.Status400BadRequest
             });

@@ -244,6 +244,13 @@ public sealed class CreateProductCommandTests
             throw new NotSupportedException();
         }
 
+        public Task<bool> UpdateAsync(
+            Franchise franchise,
+            CancellationToken cancellationToken = default)
+        {
+            throw new NotSupportedException();
+        }
+
         public Task<IReadOnlyList<Franchise>> GetAllAsync(
             bool activeOnly = false,
             CancellationToken cancellationToken = default)

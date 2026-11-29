@@ -1,5 +1,7 @@
 using IplMerchandise.Api.Contracts.Common;
+using IplMerchandise.Api.Contracts.Orders;
 using IplMerchandise.Application.Features.Orders.Commands;
+using IplMerchandise.Application.Features.Orders.Queries;
 using IplMerchandise.Domain.Enums;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -15,12 +17,50 @@ public sealed class OrderFulfilmentController : ControllerBase
 {
     private readonly UpdateOrderStatusCommandHandler _handler;
     private readonly ReconcileCheckoutCommandHandler _reconcileHandler;
+    private readonly GetAdminOrdersQueryHandler _getAdminOrdersHandler;
 
     /// <summary>Initializes the fulfilment controller.</summary>
-    public OrderFulfilmentController(UpdateOrderStatusCommandHandler handler, ReconcileCheckoutCommandHandler reconcileHandler)
+    public OrderFulfilmentController(
+        UpdateOrderStatusCommandHandler handler,
+        ReconcileCheckoutCommandHandler reconcileHandler,
+        GetAdminOrdersQueryHandler getAdminOrdersHandler)
     {
         _handler = handler;
         _reconcileHandler = reconcileHandler;
+        _getAdminOrdersHandler = getAdminOrdersHandler;
+    }
+
+    /// <summary>Lists all orders for administrative fulfilment.</summary>
+    [HttpGet]
+    [ProducesResponseType(typeof(OrderListingResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    public async Task<ActionResult<OrderListingResponse>> GetAllForAdmin(
+        [FromQuery] int pageSize = 10,
+        [FromQuery] string? continuationToken = null,
+        [FromQuery] OrderStatus? status = null,
+        [FromQuery] string? search = null,
+        [FromQuery] string? customer = null,
+        [FromQuery] string sortDirection = "desc",
+        CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            var page = await _getAdminOrdersHandler.Handle(
+                new GetAdminOrdersQuery(pageSize, continuationToken, status, search, customer, sortDirection),
+                cancellationToken);
+            return Ok(new OrderListingResponse(
+                page.Items.Select(OrderResponseMapper.Map).ToArray(),
+                page.ContinuationToken));
+        }
+        catch (ArgumentException exception)
+        {
+            return BadRequest(new ProblemDetails
+            {
+                Title = "Invalid administrative order query",
+                Detail = exception.Message,
+                Status = StatusCodes.Status400BadRequest
+            });
+        }
     }
 
     /// <summary>Updates an order to a valid fulfilment status.</summary>

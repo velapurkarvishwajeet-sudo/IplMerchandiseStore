@@ -23,6 +23,7 @@ public sealed record AddCartItemCommand(
 public sealed class AddCartItemCommandHandler
 {
     private readonly ICartRepository _cartRepository;
+    private readonly ICartMutationLock _cartMutationLock;
     private readonly IProductRepository _productRepository;
     private readonly IInventoryRepository _inventoryRepository;
 
@@ -31,14 +32,16 @@ public sealed class AddCartItemCommandHandler
     /// </summary>
     public AddCartItemCommandHandler(
         ICartRepository cartRepository,
+        ICartMutationLock cartMutationLock,
         IProductRepository productRepository,
         IInventoryRepository inventoryRepository)
     {
         ArgumentNullException.ThrowIfNull(cartRepository);
+        ArgumentNullException.ThrowIfNull(cartMutationLock);
         ArgumentNullException.ThrowIfNull(productRepository);
         ArgumentNullException.ThrowIfNull(inventoryRepository);
-
         _cartRepository = cartRepository;
+        _cartMutationLock = cartMutationLock;
         _productRepository = productRepository;
         _inventoryRepository = inventoryRepository;
     }
@@ -56,6 +59,9 @@ public sealed class AddCartItemCommandHandler
         ArgumentException.ThrowIfNullOrWhiteSpace(command.ProductId);
         ArgumentException.ThrowIfNullOrWhiteSpace(command.VariantId);
 
+        await using var mutationLock = await _cartMutationLock.AcquireAsync(
+            command.CustomerId,
+            cancellationToken);
         var cart = await _cartRepository.GetByCustomerIdAsync(command.CustomerId, cancellationToken);
         var fingerprint = $"add|{command.FranchiseId}|{command.ProductId}|{command.VariantId}|{command.Quantity}";
         if (!string.IsNullOrWhiteSpace(command.RequestId) && cart?.HasMutation(command.RequestId, fingerprint) == true)
@@ -64,7 +70,7 @@ public sealed class AddCartItemCommandHandler
         if (command.RequireCartMissing && cart is not null)
             throw new StaleWriteException("The cart already exists; reload it and retry with its current ETag.");
         if (command.ExpectedETag is not null &&
-            !string.Equals(cart?.ETag, command.ExpectedETag, StringComparison.Ordinal))
+            !CartETag.Matches(cart?.ETag, command.ExpectedETag))
             throw new StaleWriteException("The cart ETag is stale; reload the cart before retrying.");
 
         var products = await _productRepository.GetByFranchiseAsync(

@@ -29,13 +29,19 @@ public static class ApplicationServiceExtensions
     {
         services.AddScoped<CreateFranchiseCommandHandler>();
         services.AddScoped<GetFranchisesQueryHandler>();
+        services.AddScoped<UpdateFranchiseCommandHandler>();
+        services.AddScoped<DeactivateFranchiseCommandHandler>();
 
         services.AddScoped<CreateProductCommandHandler>();
+        services.AddScoped<UpdateProductCommandHandler>();
+        services.AddScoped<DeactivateProductCommandHandler>();
         services.AddScoped<UpdateProductPriceCommandHandler>();
         services.AddScoped<GetProductsQueryHandler>();
+        services.AddScoped<GetAdminOrdersQueryHandler>();
 
         services.AddScoped<AdjustInventoryStockCommandHandler>();
         services.AddScoped<GetInventoryQueryHandler>();
+        services.AddScoped<GetAdminInventoryPageQueryHandler>();
 
         // Customer
         services.AddScoped<CreateCustomerCommandHandler>();

@@ -37,4 +37,15 @@ public interface IInventoryRepository
     Task<IReadOnlyList<InventoryItem>> GetByFranchiseAsync(
         string franchiseId,
         CancellationToken cancellationToken = default);
+
+    /// <summary>Retrieves a filtered page of inventory for the administrative table.</summary>
+    Task<CursorListingPage<InventoryItem>> GetByFranchisePageAsync(
+        string franchiseId,
+        int pageSize,
+        string? continuationToken,
+        string? search,
+        IReadOnlyCollection<string> matchingProductIds,
+        IReadOnlyCollection<string> matchingVariantIds,
+        CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException("This repository does not support paged inventory listing.");
 }
