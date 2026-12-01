@@ -1,6 +1,3 @@
-
-using IplMerchandise.Application.Abstractions.Persistence;
-
 namespace IplMerchandise.Application.Features.Customers.Commands;
 
 /// <summary>
@@ -11,12 +8,10 @@ public sealed record UpdateCustomerProfileCommand(string IdentityUserId, string 
 /// <summary>
 /// Handles customer profile updates.
 /// </summary>
-public sealed class UpdateCustomerProfileCommandHandler
+public sealed class UpdateCustomerProfileCommandHandler(
+ ICustomerRepository customerRepository)
 {
-    private readonly ICustomerRepository _customerRepository;
-
-    public UpdateCustomerProfileCommandHandler(
-     ICustomerRepository customerRepository) => _customerRepository = customerRepository;
+    private readonly ICustomerRepository _customerRepository = customerRepository;
 
     /// <summary>
     /// Updates the profile belonging to the specified Identity user.

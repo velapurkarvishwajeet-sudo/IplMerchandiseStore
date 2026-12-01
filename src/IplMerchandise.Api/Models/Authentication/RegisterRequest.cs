@@ -1,4 +1,3 @@
-using System.ComponentModel.DataAnnotations;
 using IplMerchandise.Api.Contracts.Validation;
 
 namespace IplMerchandise.Api.Models.Authentication;

@@ -1,7 +1,3 @@
-using IplMerchandise.Application.Abstractions.Persistence;
-using Microsoft.Azure.Cosmos;
-using Newtonsoft.Json;
-
 namespace IplMerchandise.Infrastructure.Repositories;
 
 /// <summary>

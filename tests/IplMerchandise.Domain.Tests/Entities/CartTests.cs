@@ -1,5 +1,3 @@
-using IplMerchandise.Domain.Entities;
-
 namespace IplMerchandise.Domain.Tests.Entities;
 
 public class CartTests

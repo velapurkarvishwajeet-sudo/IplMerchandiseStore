@@ -1,7 +1,3 @@
-using IplMerchandise.Application.Abstractions.Persistence;
-using IplMerchandise.Domain.Entities;
-using IplMerchandise.Domain.Enums;
-
 namespace IplMerchandise.Application.Features.Orders.Queries;
 
 /// <summary>Requests all orders for an authenticated customer.</summary>

@@ -22,15 +22,17 @@ public sealed class OrdersController : ControllerBase
     private readonly GetCustomerOrdersQueryHandler _listHandler;
     private readonly GetOrderByIdQueryHandler _getHandler;
     private readonly CancelOrderCommandHandler _cancelHandler;
+    private readonly ILogger<OrdersController> _logger;
 
     /// <summary>Initializes the orders controller.</summary>
-    public OrdersController(GetCustomerByIdentityUserIdQueryHandler customerHandler, CheckoutCommandHandler checkoutHandler, GetCustomerOrdersQueryHandler listHandler, GetOrderByIdQueryHandler getHandler, CancelOrderCommandHandler cancelHandler)
+    public OrdersController(GetCustomerByIdentityUserIdQueryHandler customerHandler, CheckoutCommandHandler checkoutHandler, GetCustomerOrdersQueryHandler listHandler, GetOrderByIdQueryHandler getHandler, CancelOrderCommandHandler cancelHandler, ILogger<OrdersController> logger)
     {
         _customerHandler = customerHandler;
         _checkoutHandler = checkoutHandler;
         _listHandler = listHandler;
         _getHandler = getHandler;
         _cancelHandler = cancelHandler;
+        _logger = logger;
     }
 
     /// <summary>Checks out the authenticated customer's cart using COD.</summary>
@@ -61,9 +63,21 @@ public sealed class OrdersController : ControllerBase
             var result = await _checkoutHandler.Handle(new CheckoutCommand(customer.Id, key, request.AddressId, request.AcceptedSubtotal), cancellationToken);
             return StatusCode(StatusCodes.Status201Created, OrderResponseMapper.Map(result.Order));
         }
-        catch (ArgumentException ex) { return BadRequest(new ProblemDetails { Title = "Invalid checkout request", Detail = ex.Message, Status = 400 }); }
-        catch (KeyNotFoundException ex) { return NotFound(new ProblemDetails { Title = "Checkout reference not found", Detail = ex.Message, Status = 404 }); }
-        catch (InvalidOperationException ex) { return Conflict(new ProblemDetails { Title = "Checkout could not be completed", Detail = ex.Message, Status = 409 }); }
+        catch (ArgumentException ex)
+        {
+            _logger.LogInformation("Checkout request was rejected. FailureCategory: {FailureCategory}", "InvalidRequest");
+            return BadRequest(new ProblemDetails { Title = "Invalid checkout request", Detail = ex.Message, Status = 400 });
+        }
+        catch (KeyNotFoundException ex)
+        {
+            _logger.LogInformation("Checkout request was rejected. FailureCategory: {FailureCategory}", "MissingReference");
+            return NotFound(new ProblemDetails { Title = "Checkout reference not found", Detail = ex.Message, Status = 404 });
+        }
+        catch (InvalidOperationException ex)
+        {
+            _logger.LogWarning("Checkout could not be completed. FailureCategory: {FailureCategory}", "BusinessRuleOrConflict");
+            return Conflict(new ProblemDetails { Title = "Checkout could not be completed", Detail = ex.Message, Status = 409 });
+        }
     }
 
     /// <summary>Lists the authenticated customer's orders.</summary>
@@ -141,6 +155,7 @@ public sealed class OrdersController : ControllerBase
             var customer = await GetCustomerAsync(cancellationToken);
             if (customer is null) return NotFound(new ProblemDetails { Title = "Customer profile not found", Status = 404 });
             await _cancelHandler.Handle(new CancelOrderCommand(customer.Id, orderId), cancellationToken);
+            _logger.LogInformation("Order mutation completed. Operation: {Operation}", "Cancel");
             return Ok(new IplMerchandise.Api.Contracts.Common.MessageResponse("Order cancelled successfully."));
         }
         catch (KeyNotFoundException exception) { return NotFound(new ProblemDetails { Title = "Order not found", Detail = exception.Message, Status = 404 }); }

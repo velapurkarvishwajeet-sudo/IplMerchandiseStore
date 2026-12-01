@@ -1,7 +1,6 @@
 using IplMerchandise.Application.Features.Orders.Commands;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
-using Microsoft.Extensions.Logging;
 
 namespace IplMerchandise.Infrastructure.BackgroundServices;
 
@@ -29,7 +28,10 @@ public sealed class CheckoutRecoveryWorker(
             }
             catch (Exception exception)
             {
-                logger.LogError(exception, "Checkout recovery cycle failed; the next cycle will retry durable workflows.");
+                logger.LogError(
+                    "Checkout recovery cycle failed; the next cycle will retry durable workflows. ExceptionType: {ExceptionType}; StackTrace: {StackTrace}",
+                    exception.GetType().FullName,
+                    exception.StackTrace);
             }
         }
         while (await timer.WaitForNextTickAsync(stoppingToken));

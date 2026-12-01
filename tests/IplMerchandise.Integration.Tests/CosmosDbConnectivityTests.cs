@@ -1,7 +1,4 @@
 using IplMerchandise.Integration.Tests.Models;
-using Microsoft.Azure.Cosmos;
-using Microsoft.Extensions.Configuration;
-using Newtonsoft.Json;
 
 namespace IplMerchandise.Integration.Tests;
 

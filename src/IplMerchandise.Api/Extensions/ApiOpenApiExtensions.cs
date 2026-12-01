@@ -1,6 +1,4 @@
 using IplMerchandise.Api.Contracts.Orders;
-using IplMerchandise.Domain.Enums;
-using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.OpenApi;
 using Microsoft.OpenApi;
 

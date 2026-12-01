@@ -1,6 +1,3 @@
-using IplMerchandise.Application.Abstractions.Persistence;
-using IplMerchandise.Domain.Entities;
-
 namespace IplMerchandise.Application.Features.Franchises.Commands;
 
 /// <summary>

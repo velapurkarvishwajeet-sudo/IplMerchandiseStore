@@ -1,6 +1,5 @@
 using IplMerchandise.Api.Middleware;
 using Microsoft.AspNetCore.Http;
-using Microsoft.Extensions.Logging.Abstractions;
 
 namespace IplMerchandise.Integration.Tests;
 

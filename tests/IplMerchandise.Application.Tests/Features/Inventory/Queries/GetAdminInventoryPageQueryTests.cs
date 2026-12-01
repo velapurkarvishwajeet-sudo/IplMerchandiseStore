@@ -1,6 +1,4 @@
-using IplMerchandise.Application.Abstractions.Persistence;
 using IplMerchandise.Application.Features.Inventory.Queries;
-using IplMerchandise.Domain.Entities;
 
 namespace IplMerchandise.Application.Tests.Features.Inventory.Queries;
 

@@ -1,6 +1,3 @@
-
-using IplMerchandise.Domain.Enums;
-
 namespace IplMerchandise.Domain.Entities;
 
 /// <summary>

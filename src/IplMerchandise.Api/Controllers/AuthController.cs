@@ -3,7 +3,6 @@ using IplMerchandise.Application.Features.Customers.Commands;
 using IplMerchandise.Application.Features.Customers.Queries;
 using IplMerchandise.Infrastructure.Identity;
 using Microsoft.AspNetCore.Identity;
-using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
 
 namespace IplMerchandise.Api.Controllers;
@@ -24,7 +23,8 @@ public sealed class AuthController(
     CreateCustomerCommandHandler createCustomerHandler,
     JwtTokenService jwtTokenService,
     IOptions<JwtSettings> jwtSettings,
-    GetCustomerByIdentityUserIdQueryHandler getCustomerHandler) : ControllerBase
+    GetCustomerByIdentityUserIdQueryHandler getCustomerHandler,
+    ILogger<AuthController> logger) : ControllerBase
 {
     private const string CustomerRole = "Customer";
 
@@ -35,6 +35,7 @@ public sealed class AuthController(
     private readonly JwtTokenService _jwtTokenService = jwtTokenService;
     private readonly JwtSettings _jwtSettings = jwtSettings.Value;
     private readonly GetCustomerByIdentityUserIdQueryHandler _getCustomerHandler = getCustomerHandler;
+    private readonly ILogger<AuthController> _logger = logger;
 
     /// <summary>
     /// Registers a new customer account.
@@ -50,6 +51,7 @@ public sealed class AuthController(
 
         if (existingUser is not null)
         {
+            _logger.LogWarning("Customer registration was rejected because the account already exists.");
             return Conflict(new ProblemDetails
             {
                 Title = "Account already exists",
@@ -71,6 +73,9 @@ public sealed class AuthController(
 
         if (!createResult.Succeeded)
         {
+            _logger.LogInformation(
+                "Customer registration was rejected by identity validation. ErrorCount: {ErrorCount}",
+                createResult.Errors.Count());
             var errors = createResult.Errors
                 .GroupBy(error => error.Code)
                 .ToDictionary(group => group.Key, group => group.Select(error => error.Description).ToArray());
@@ -123,12 +128,30 @@ public sealed class AuthController(
                 DateTime.UtcNow.AddMinutes(
                     _jwtSettings.ExpirationInMinutes));
 
+            _logger.LogInformation("Customer registration completed successfully.");
             return StatusCode(StatusCodes.Status201Created, response);
         }
-        catch
+        catch (Exception registrationException)
         {
-            // Compensate for a failed registration workflow.
-            await _userManager.DeleteAsync(user);
+            try
+            {
+                var cleanupResult = await _userManager.DeleteAsync(user);
+                if (!cleanupResult.Succeeded)
+                {
+                    _logger.LogError(
+                        "Registration compensation failed. RegistrationFailureType: {RegistrationFailureType}; IdentityErrorCount: {IdentityErrorCount}",
+                        registrationException.GetType().FullName,
+                        cleanupResult.Errors.Count());
+                }
+            }
+            catch (Exception cleanupException)
+            {
+                _logger.LogError(
+                    "Registration compensation threw an exception. RegistrationFailureType: {RegistrationFailureType}; CleanupFailureType: {CleanupFailureType}",
+                    registrationException.GetType().FullName,
+                    cleanupException.GetType().FullName);
+            }
+
             throw;
         }
     }
@@ -146,6 +169,7 @@ public sealed class AuthController(
 
         if (user is null)
         {
+            _logger.LogWarning("Authentication attempt was rejected.");
             return Unauthorized(new ProblemDetails
             {
                 Title = "Authentication failed",
@@ -161,6 +185,7 @@ public sealed class AuthController(
 
         if (!signInResult.Succeeded)
         {
+            _logger.LogWarning("Authentication attempt was rejected.");
             return Unauthorized(new ProblemDetails
             {
                 Title = "Authentication failed",
@@ -185,6 +210,7 @@ public sealed class AuthController(
             DateTime.UtcNow.AddMinutes(
                 _jwtSettings.ExpirationInMinutes));
 
+        _logger.LogInformation("Authentication completed successfully.");
         return Ok(response);
     }
 

@@ -1,9 +1,4 @@
-using IplMerchandise.Application.Abstractions.Persistence;
-using IplMerchandise.Domain.Entities;
 using IplMerchandise.Domain.ValueObjects;
-using Microsoft.Azure.Cosmos;
-using Microsoft.Azure.Cosmos.Linq;
-using Newtonsoft.Json;
 
 namespace IplMerchandise.Infrastructure.Repositories;
 

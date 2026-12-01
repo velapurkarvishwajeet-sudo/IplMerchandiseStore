@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using Microsoft.AspNetCore.Routing;
 
 namespace IplMerchandise.Api.Middleware;
 
@@ -57,10 +56,10 @@ public sealed class CorrelationIdMiddleware(
                     statusCode,
                     elapsedMilliseconds);
             }
-            else if (statusCode >= StatusCodes.Status400BadRequest)
+            else if (statusCode is StatusCodes.Status401Unauthorized or StatusCodes.Status403Forbidden or StatusCodes.Status429TooManyRequests)
             {
                 logger.LogWarning(
-                    "HTTP request completed with a client error. Method: {HttpMethod}; Route: {Route}; StatusCode: {StatusCode}; ElapsedMs: {ElapsedMs}",
+                    "HTTP request was rejected or throttled. Method: {HttpMethod}; Route: {Route}; StatusCode: {StatusCode}; ElapsedMs: {ElapsedMs}",
                     context.Request.Method,
                     route,
                     statusCode,

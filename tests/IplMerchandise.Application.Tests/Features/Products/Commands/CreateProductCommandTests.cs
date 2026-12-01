@@ -1,7 +1,4 @@
-
-using IplMerchandise.Application.Abstractions.Persistence;
 using IplMerchandise.Application.Features.Products.Commands;
-using IplMerchandise.Domain.Entities;
 
 namespace IplMerchandise.Application.Tests.Features.Products.Commands.CreateProduct;
 

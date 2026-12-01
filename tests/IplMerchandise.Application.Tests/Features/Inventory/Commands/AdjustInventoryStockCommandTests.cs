@@ -1,8 +1,4 @@
-
-using IplMerchandise.Application.Abstractions.Persistence;
 using IplMerchandise.Application.Features.Inventory.Commands;
-using IplMerchandise.Domain.Entities;
-using IplMerchandise.Domain.Enums;
 
 namespace IplMerchandise.Application.Tests.Features.Inventory.Commands.AdjustInventoryStock;
 

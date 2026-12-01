@@ -1,9 +1,7 @@
 using Azure.Identity;
-using IplMerchandise.Application.Abstractions.Persistence;
 using IplMerchandise.Infrastructure.BackgroundServices;
 using IplMerchandise.Infrastructure.CosmosDb;
 using IplMerchandise.Infrastructure.Repositories;
-using Microsoft.Azure.Cosmos;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace IplMerchandise.Infrastructure.DependencyInjection;
@@ -55,7 +53,8 @@ public static class InfrastructureServiceCollectionExtensions
         services.AddSingleton<CosmosDbInitializer>(serviceProvider =>
             new CosmosDbInitializer(
                 serviceProvider.GetRequiredService<CosmosClient>(),
-                databaseName));
+                databaseName,
+                serviceProvider.GetRequiredService<ILogger<CosmosDbInitializer>>()));
 
         services.AddScoped<StarterCatalogSeeder>();
         services.AddHostedService<CheckoutRecoveryWorker>();

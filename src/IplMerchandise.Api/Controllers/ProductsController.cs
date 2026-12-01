@@ -24,6 +24,7 @@ public sealed class ProductsController : ControllerBase
     private readonly DeactivateProductCommandHandler _deactivateProductHandler;
     private readonly UpdateProductPriceCommandHandler _updatePriceHandler;
     private readonly IInventoryRepository _inventoryRepository;
+    private readonly ILogger<ProductsController> _logger;
 
     /// <summary>
     /// Initializes a new instance of the ProductsController.
@@ -34,7 +35,8 @@ public sealed class ProductsController : ControllerBase
         UpdateProductCommandHandler updateProductHandler,
         DeactivateProductCommandHandler deactivateProductHandler,
         UpdateProductPriceCommandHandler updatePriceHandler,
-        IInventoryRepository inventoryRepository)
+        IInventoryRepository inventoryRepository,
+        ILogger<ProductsController> logger)
     {
         ArgumentNullException.ThrowIfNull(createProductHandler);
         ArgumentNullException.ThrowIfNull(getProductsHandler);
@@ -45,6 +47,7 @@ public sealed class ProductsController : ControllerBase
         _deactivateProductHandler = deactivateProductHandler;
         _updatePriceHandler = updatePriceHandler;
         _inventoryRepository = inventoryRepository;
+        _logger = logger;
     }
 
     /// <summary>Lists all products, including inactive products, for administrators.</summary>
@@ -159,6 +162,7 @@ public sealed class ProductsController : ControllerBase
                 cancellationToken);
             if (!string.IsNullOrWhiteSpace(product.ETag))
                 Response.Headers.ETag = FormatETag(product.ETag);
+            _logger.LogInformation("Product mutation completed. Operation: {Operation}", "Update");
             return Ok(await ToResponseAsync(product, cancellationToken));
         }
         catch (KeyNotFoundException exception)
@@ -227,6 +231,7 @@ public sealed class ProductsController : ControllerBase
                 cancellationToken);
             if (!string.IsNullOrWhiteSpace(product.ETag))
                 Response.Headers.ETag = FormatETag(product.ETag);
+            _logger.LogInformation("Product mutation completed. Operation: {Operation}", "Deactivate");
             return NoContent();
         }
         catch (KeyNotFoundException exception)
@@ -299,6 +304,7 @@ public sealed class ProductsController : ControllerBase
 
             var response = await ToResponseAsync(product, cancellationToken);
 
+            _logger.LogInformation("Product mutation completed. Operation: {Operation}", "Create");
             return CreatedAtAction(
                 nameof(GetByFranchise),
                 new
@@ -374,6 +380,7 @@ public sealed class ProductsController : ControllerBase
                 cancellationToken);
             if (!string.IsNullOrWhiteSpace(product.ETag))
                 Response.Headers.ETag = FormatETag(product.ETag);
+            _logger.LogInformation("Product mutation completed. Operation: {Operation}", "UpdatePrice");
             return Ok(await ToResponseAsync(product, cancellationToken));
         }
         catch (KeyNotFoundException exception)

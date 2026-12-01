@@ -9,26 +9,17 @@ using Microsoft.AspNetCore.Mvc;
 namespace IplMerchandise.Api.Controllers;
 
 /// <summary>Provides shipping rate retrieval and administration endpoints.</summary>
+/// <remarks>Initializes the shipping rates controller.</remarks>
 [ApiController]
 [Route("api/shipping-rates")]
 [Route("api/v1/shipping-rates")]
-public sealed class ShippingRatesController : ControllerBase
+public sealed class ShippingRatesController(GetShippingRateQueryHandler getHandler, ListShippingRatesQueryHandler listHandler, CreateShippingRateCommandHandler createHandler, UpdateShippingRateCommandHandler updateHandler, DeactivateShippingRateCommandHandler deactivateHandler, ILogger<ShippingRatesController> logger) : ControllerBase
 {
-    private readonly GetShippingRateQueryHandler _getHandler;
-    private readonly ListShippingRatesQueryHandler _listHandler;
-    private readonly CreateShippingRateCommandHandler _createHandler;
-    private readonly UpdateShippingRateCommandHandler _updateHandler;
-    private readonly DeactivateShippingRateCommandHandler _deactivateHandler;
-
-    /// <summary>Initializes the shipping rates controller.</summary>
-    public ShippingRatesController(GetShippingRateQueryHandler getHandler, ListShippingRatesQueryHandler listHandler, CreateShippingRateCommandHandler createHandler, UpdateShippingRateCommandHandler updateHandler, DeactivateShippingRateCommandHandler deactivateHandler)
-    {
-        _getHandler = getHandler;
-        _listHandler = listHandler;
-        _createHandler = createHandler;
-        _updateHandler = updateHandler;
-        _deactivateHandler = deactivateHandler;
-    }
+    private readonly GetShippingRateQueryHandler _getHandler = getHandler;
+    private readonly ListShippingRatesQueryHandler _listHandler = listHandler;
+    private readonly CreateShippingRateCommandHandler _createHandler = createHandler;
+    private readonly UpdateShippingRateCommandHandler _updateHandler = updateHandler;
+    private readonly DeactivateShippingRateCommandHandler _deactivateHandler = deactivateHandler;
 
     /// <summary>Lists active or all shipping rates.</summary>
     [HttpGet]
@@ -99,6 +90,7 @@ public sealed class ShippingRatesController : ControllerBase
         try
         {
             var id = await _createHandler.Handle(new CreateShippingRateCommand(request.StateCode, request.ShippingCharge, request.StateName), cancellationToken);
+            logger.LogInformation("Shipping rate mutation completed. Operation: {Operation}", "Create");
             return CreatedAtAction(nameof(GetByState), new { stateCode = id }, new StateCodeResponse(id));
         }
         catch (ArgumentException ex) { return BadRequest(new ProblemDetails { Title = "Invalid shipping rate", Detail = ex.Message, Status = 400 }); }
@@ -118,6 +110,7 @@ public sealed class ShippingRatesController : ControllerBase
         try
         {
             await _updateHandler.Handle(new UpdateShippingRateCommand(stateCode, request.ShippingCharge, request.StateName), cancellationToken);
+            logger.LogInformation("Shipping rate mutation completed. Operation: {Operation}", "Update");
             return Ok(new MessageResponse("Shipping rate updated successfully."));
         }
         catch (ArgumentException ex) { return BadRequest(new ProblemDetails { Title = "Invalid shipping rate", Detail = ex.Message, Status = 400 }); }
@@ -136,6 +129,7 @@ public sealed class ShippingRatesController : ControllerBase
         try
         {
             await _deactivateHandler.Handle(new DeactivateShippingRateCommand(stateCode), cancellationToken);
+            logger.LogInformation("Shipping rate mutation completed. Operation: {Operation}", "Deactivate");
             return Ok(new MessageResponse("Shipping rate deactivated successfully."));
         }
         catch (KeyNotFoundException ex) { return NotFound(new ProblemDetails { Title = "Shipping rate not found", Detail = ex.Message, Status = 404 }); }

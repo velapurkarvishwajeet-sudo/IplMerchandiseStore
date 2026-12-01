@@ -1,7 +1,3 @@
-
-using IplMerchandise.Domain.Entities;
-using Xunit;
-
 namespace IplMerchandise.Domain.Tests.Entities;
 
 public sealed class ProductTests

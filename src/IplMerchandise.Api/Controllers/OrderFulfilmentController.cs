@@ -9,26 +9,20 @@ using Microsoft.AspNetCore.Mvc;
 namespace IplMerchandise.Api.Controllers;
 
 /// <summary>Provides administrative order fulfilment transitions.</summary>
+/// <remarks>Initializes the fulfilment controller.</remarks>
 [ApiController]
 [Route("api/admin/orders")]
 [Route("api/v1/admin/orders")]
 [Authorize(Roles = "Admin")]
-public sealed class OrderFulfilmentController : ControllerBase
+public sealed class OrderFulfilmentController(
+    UpdateOrderStatusCommandHandler handler,
+    ReconcileCheckoutCommandHandler reconcileHandler,
+    GetAdminOrdersQueryHandler getAdminOrdersHandler,
+    ILogger<OrderFulfilmentController> logger) : ControllerBase
 {
-    private readonly UpdateOrderStatusCommandHandler _handler;
-    private readonly ReconcileCheckoutCommandHandler _reconcileHandler;
-    private readonly GetAdminOrdersQueryHandler _getAdminOrdersHandler;
-
-    /// <summary>Initializes the fulfilment controller.</summary>
-    public OrderFulfilmentController(
-        UpdateOrderStatusCommandHandler handler,
-        ReconcileCheckoutCommandHandler reconcileHandler,
-        GetAdminOrdersQueryHandler getAdminOrdersHandler)
-    {
-        _handler = handler;
-        _reconcileHandler = reconcileHandler;
-        _getAdminOrdersHandler = getAdminOrdersHandler;
-    }
+    private readonly UpdateOrderStatusCommandHandler _handler = handler;
+    private readonly ReconcileCheckoutCommandHandler _reconcileHandler = reconcileHandler;
+    private readonly GetAdminOrdersQueryHandler _getAdminOrdersHandler = getAdminOrdersHandler;
 
     /// <summary>Lists all orders for administrative fulfilment.</summary>
     [HttpGet]
@@ -76,6 +70,7 @@ public sealed class OrderFulfilmentController : ControllerBase
         try
         {
             await _handler.Handle(new UpdateOrderStatusCommand(customerId, orderId, status), cancellationToken);
+            logger.LogInformation("Order fulfilment mutation completed. Operation: {Operation}; TargetStatus: {TargetStatus}", "UpdateStatus", status);
             return Ok(new MessageResponse("Order status updated successfully."));
         }
         catch (ArgumentException ex) { return BadRequest(new ProblemDetails { Title = "Invalid status transition", Detail = ex.Message, Status = 400 }); }
@@ -91,6 +86,8 @@ public sealed class OrderFulfilmentController : ControllerBase
     public async Task<ActionResult> ReconcileCheckouts(CancellationToken cancellationToken)
     {
         var reconciledCount = await _reconcileHandler.Handle(new ReconcileCheckoutCommand(), cancellationToken);
+        if (reconciledCount > 0)
+            logger.LogInformation("Checkout reconciliation completed. ReconciledCount: {ReconciledCount}", reconciledCount);
         return Ok(new ReconciliationResponse(reconciledCount));
     }
 }

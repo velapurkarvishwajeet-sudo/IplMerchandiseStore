@@ -1,7 +1,3 @@
-
-using System.ComponentModel.DataAnnotations;
-using IplMerchandise.Domain.Enums;
-
 namespace IplMerchandise.Api.Contracts.Inventory;
 
 /// <summary>

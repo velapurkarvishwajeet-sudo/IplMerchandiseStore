@@ -1,6 +1,3 @@
-using IplMerchandise.Domain.Entities;
-using IplMerchandise.Domain.Enums;
-
 namespace IplMerchandise.Domain.Tests.Entities;
 
 public sealed class IdempotencyRecordTests

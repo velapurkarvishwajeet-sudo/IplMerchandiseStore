@@ -1,6 +1,3 @@
-using IplMerchandise.Application.Abstractions.Persistence;
-using IplMerchandise.Domain.Entities;
-
 namespace IplMerchandise.Application.Features.ShippingRates.Commands;
 
 /// <summary>Creates a flat shipping rate.</summary>

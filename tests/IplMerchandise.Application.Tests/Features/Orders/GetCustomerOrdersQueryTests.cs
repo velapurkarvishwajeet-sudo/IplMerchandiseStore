@@ -1,7 +1,4 @@
 using IplMerchandise.Application.Features.Orders.Queries;
-using IplMerchandise.Application.Abstractions.Persistence;
-using IplMerchandise.Domain.Entities;
-using IplMerchandise.Domain.Enums;
 
 namespace IplMerchandise.Application.Tests.Features.Orders;
 

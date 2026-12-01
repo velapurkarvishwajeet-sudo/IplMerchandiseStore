@@ -1,8 +1,6 @@
-using IplMerchandise.Application.Abstractions.Persistence;
 using IplMerchandise.Application.Features.Orders.Commands;
 using IplMerchandise.Application.Tests.Fakes;
-using IplMerchandise.Domain.Entities;
-using IplMerchandise.Domain.Enums;
+using Microsoft.Extensions.Logging.Abstractions;
 using CartEntity = IplMerchandise.Domain.Entities.Cart;
 
 namespace IplMerchandise.Application.Tests.Features.Orders;
@@ -226,7 +224,8 @@ public sealed class CheckoutApplicationTests
             reservationRepository,
             shippingRepository,
             orderRepository,
-            idempotencyRepository);
+            idempotencyRepository,
+            NullLogger<CheckoutCommandHandler>.Instance);
     }
 
     private sealed class FakeCustomerRepository(Customer customer) : ICustomerRepository

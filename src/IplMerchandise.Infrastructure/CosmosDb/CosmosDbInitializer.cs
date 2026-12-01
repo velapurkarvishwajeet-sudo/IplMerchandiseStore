@@ -1,11 +1,10 @@
-using Microsoft.Azure.Cosmos;
-
 namespace IplMerchandise.Infrastructure.CosmosDb;
 
 public sealed class CosmosDbInitializer
 {
     private readonly CosmosClient _cosmosClient;
     private readonly string _databaseName;
+    private readonly ILogger<CosmosDbInitializer> _logger;
 
     private static readonly ContainerDefinition[] Containers =
     [
@@ -24,13 +23,15 @@ public sealed class CosmosDbInitializer
 
     public CosmosDbInitializer(
         CosmosClient cosmosClient,
-        string databaseName)
+        string databaseName,
+        ILogger<CosmosDbInitializer> logger)
     {
         ArgumentNullException.ThrowIfNull(cosmosClient);
         ArgumentException.ThrowIfNullOrWhiteSpace(databaseName);
 
         _cosmosClient = cosmosClient;
         _databaseName = databaseName;
+        _logger = logger;
     }
 
     public async Task InitializeAsync(
@@ -42,6 +43,9 @@ public sealed class CosmosDbInitializer
                 cancellationToken: cancellationToken);
 
         var database = databaseResponse.Database;
+        var databaseCreated = databaseResponse.StatusCode == System.Net.HttpStatusCode.Created;
+        var containersCreated = 0;
+        var containersUpdated = 0;
 
         foreach (var definition in Containers)
         {
@@ -53,6 +57,8 @@ public sealed class CosmosDbInitializer
             var response = await database.CreateContainerIfNotExistsAsync(
                 containerProperties,
                 cancellationToken: cancellationToken);
+            if (response.StatusCode == System.Net.HttpStatusCode.Created)
+                containersCreated++;
 
             if (definition.CompositeIndexes is null && !definition.EnableTimeToLive)
                 continue;
@@ -67,8 +73,18 @@ public sealed class CosmosDbInitializer
             }
 
             if (needsUpdate)
+            {
                 await response.Container.ReplaceContainerAsync(existingProperties, cancellationToken: cancellationToken);
+                containersUpdated++;
+            }
         }
+
+        _logger.LogInformation(
+            "Cosmos schema initialization completed. Database: {DatabaseName}; DatabaseCreated: {DatabaseCreated}; ContainersCreated: {ContainersCreated}; ContainersUpdated: {ContainersUpdated}",
+            _databaseName,
+            databaseCreated,
+            containersCreated,
+            containersUpdated);
     }
 
     private static bool AddCompositeIndexes(

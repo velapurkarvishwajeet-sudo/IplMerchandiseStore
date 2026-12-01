@@ -1,7 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
-using IplMerchandise.Application.Abstractions.Persistence;
-using IplMerchandise.Domain.Entities;
+using Microsoft.Extensions.Logging;
 
 namespace IplMerchandise.Application.Features.Orders.Commands;
 
@@ -23,9 +22,10 @@ public sealed class CheckoutCommandHandler
     private readonly IShippingRateRepository _shippingRateRepository;
     private readonly IOrderRepository _orderRepository;
     private readonly IIdempotencyRepository _idempotencyRepository;
+    private readonly ILogger<CheckoutCommandHandler> _logger;
 
     /// <summary>Initializes the checkout coordinator.</summary>
-    public CheckoutCommandHandler(ICustomerRepository customerRepository, ICartRepository cartRepository, ICartMutationLock cartMutationLock, IProductRepository productRepository, IInventoryRepository inventoryRepository, IInventoryReservationRepository reservationRepository, IShippingRateRepository shippingRateRepository, IOrderRepository orderRepository, IIdempotencyRepository idempotencyRepository)
+    public CheckoutCommandHandler(ICustomerRepository customerRepository, ICartRepository cartRepository, ICartMutationLock cartMutationLock, IProductRepository productRepository, IInventoryRepository inventoryRepository, IInventoryReservationRepository reservationRepository, IShippingRateRepository shippingRateRepository, IOrderRepository orderRepository, IIdempotencyRepository idempotencyRepository, ILogger<CheckoutCommandHandler> logger)
     {
         _customerRepository = customerRepository;
         _cartRepository = cartRepository;
@@ -36,6 +36,7 @@ public sealed class CheckoutCommandHandler
         _shippingRateRepository = shippingRateRepository;
         _orderRepository = orderRepository;
         _idempotencyRepository = idempotencyRepository;
+        _logger = logger;
     }
 
     /// <summary>Executes checkout and compensates failed cross-franchise reservations.</summary>
@@ -66,6 +67,7 @@ public sealed class CheckoutCommandHandler
                 if (string.IsNullOrWhiteSpace(existing.ResourceId)) throw new InvalidOperationException("The completed checkout has no associated order.");
                 var completedOrder = await _orderRepository.GetByIdAsync(command.CustomerId, existing.ResourceId, cancellationToken);
                 if (completedOrder is null) throw new InvalidOperationException("The checkout order could not be recovered.");
+                _logger.LogInformation("Checkout idempotent retry returned the previously completed order.");
                 return new CheckoutResult(completedOrder, completedOrder.Subtotal, completedOrder.ShippingCharge, completedOrder.GrandTotal);
             }
             if (existing.Status == IplMerchandise.Domain.Enums.IdempotencyStatus.Processing)
@@ -141,6 +143,11 @@ public sealed class CheckoutCommandHandler
             if (reservation is null)
             {
                 var compensationFailure = await TryReleaseReservationsAsync(reservations, cancellationToken);
+                _logger.LogWarning(
+                    "Checkout inventory reservation failed. CompensationCompleted: {CompensationCompleted}; ReservationCount: {ReservationCount}; CompensationFailureType: {CompensationFailureType}",
+                    compensationFailure is null,
+                    reservations.Count,
+                    compensationFailure?.GetType().Name);
                 idempotency.Fail(order.Id);
                 await _idempotencyRepository.SaveAsync(idempotency, cancellationToken);
                 throw compensationFailure is null
@@ -156,9 +163,26 @@ public sealed class CheckoutCommandHandler
         {
             await _orderRepository.AddAsync(order, order.StatusHistory, cancellationToken);
         }
-        catch (Exception)
+        catch (Exception exception)
         {
-            await TryReleaseReservationsAsync(reservations, cancellationToken);
+            var compensationFailure = await TryReleaseReservationsAsync(reservations, cancellationToken);
+            if (compensationFailure is null)
+            {
+                _logger.LogWarning(
+                    "Order persistence failed during checkout; reservations were released. FailureType: {FailureType}; ReservationCount: {ReservationCount}",
+                    exception.GetType().Name,
+                    reservations.Count);
+            }
+            else
+            {
+                _logger.LogError(
+                    "Order persistence failed and checkout compensation was incomplete. FailureType: {FailureType}; CompensationFailureType: {CompensationFailureType}; ReservationCount: {ReservationCount}; ReconciliationRequired: {ReconciliationRequired}",
+                    exception.GetType().Name,
+                    compensationFailure.GetType().Name,
+                    reservations.Count,
+                    true);
+            }
+
             idempotency.Fail(order.Id);
             await _idempotencyRepository.SaveAsync(idempotency, cancellationToken);
             throw;
@@ -173,6 +197,10 @@ public sealed class CheckoutCommandHandler
         idempotency.Complete(order.Id);
         await _idempotencyRepository.SaveAsync(idempotency, cancellationToken);
 
+        _logger.LogInformation(
+            "Checkout completed. ItemCount: {ItemCount}; ReservationCount: {ReservationCount}",
+            order.Items.Count,
+            reservations.Count);
         return new CheckoutResult(order, order.Subtotal, order.ShippingCharge, order.GrandTotal);
     }
 

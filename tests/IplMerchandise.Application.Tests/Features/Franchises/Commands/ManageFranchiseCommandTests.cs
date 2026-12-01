@@ -1,6 +1,4 @@
-using IplMerchandise.Application.Abstractions.Persistence;
 using IplMerchandise.Application.Features.Franchises.Commands;
-using IplMerchandise.Domain.Entities;
 
 namespace IplMerchandise.Application.Tests.Features.Franchises.Commands;
 

@@ -13,43 +13,32 @@ namespace IplMerchandise.Api.Controllers;
 /// <summary>
 /// Provides shopping cart management endpoints.
 /// </summary>
+/// <remarks>
+/// Initializes the carts controller.
+/// </remarks>
 [ApiController]
 [Route("api/cart")]
 [Route("api/v1/cart")]
 [Authorize(Roles = "Customer")]
-public sealed class CartsController : ControllerBase
+public sealed class CartsController(
+    GetCustomerByIdentityUserIdQueryHandler getCustomerHandler,
+    AddCartItemCommandHandler addItemHandler,
+    UpdateCartItemQuantityCommandHandler updateQuantityHandler,
+    RemoveCartItemCommandHandler removeItemHandler,
+    GetCartQueryHandler getCartHandler,
+    ClearCartCommandHandler clearCartHandler,
+    IProductRepository productRepository,
+    IInventoryRepository inventoryRepository,
+    ILogger<CartsController> logger) : ControllerBase
 {
-    private readonly GetCustomerByIdentityUserIdQueryHandler _getCustomerHandler;
-    private readonly AddCartItemCommandHandler _addItemHandler;
-    private readonly UpdateCartItemQuantityCommandHandler _updateQuantityHandler;
-    private readonly RemoveCartItemCommandHandler _removeItemHandler;
-    private readonly GetCartQueryHandler _getCartHandler;
-    private readonly ClearCartCommandHandler _clearCartHandler;
-    private readonly IProductRepository _productRepository;
-    private readonly IInventoryRepository _inventoryRepository;
-
-    /// <summary>
-    /// Initializes the carts controller.
-    /// </summary>
-    public CartsController(
-        GetCustomerByIdentityUserIdQueryHandler getCustomerHandler,
-        AddCartItemCommandHandler addItemHandler,
-        UpdateCartItemQuantityCommandHandler updateQuantityHandler,
-        RemoveCartItemCommandHandler removeItemHandler,
-        GetCartQueryHandler getCartHandler,
-        ClearCartCommandHandler clearCartHandler,
-        IProductRepository productRepository,
-        IInventoryRepository inventoryRepository)
-    {
-        _getCustomerHandler = getCustomerHandler;
-        _addItemHandler = addItemHandler;
-        _updateQuantityHandler = updateQuantityHandler;
-        _removeItemHandler = removeItemHandler;
-        _getCartHandler = getCartHandler;
-        _clearCartHandler = clearCartHandler;
-        _productRepository = productRepository;
-        _inventoryRepository = inventoryRepository;
-    }
+    private readonly GetCustomerByIdentityUserIdQueryHandler _getCustomerHandler = getCustomerHandler;
+    private readonly AddCartItemCommandHandler _addItemHandler = addItemHandler;
+    private readonly UpdateCartItemQuantityCommandHandler _updateQuantityHandler = updateQuantityHandler;
+    private readonly RemoveCartItemCommandHandler _removeItemHandler = removeItemHandler;
+    private readonly GetCartQueryHandler _getCartHandler = getCartHandler;
+    private readonly ClearCartCommandHandler _clearCartHandler = clearCartHandler;
+    private readonly IProductRepository _productRepository = productRepository;
+    private readonly IInventoryRepository _inventoryRepository = inventoryRepository;
 
     /// <summary>
     /// Gets the authenticated customer's shopping cart.
@@ -160,6 +149,7 @@ public sealed class CartsController : ControllerBase
                     requireCartMissing),
                 cancellationToken);
 
+            logger.LogInformation("Cart mutation completed. Operation: {Operation}", "AddItem");
             return await CartMutationResponseAsync(customer.Id, "Item added to cart successfully.", cancellationToken);
         }
         catch (KeyNotFoundException exception)
@@ -219,6 +209,7 @@ public sealed class CartsController : ControllerBase
                     expectedETag),
                 cancellationToken);
 
+            logger.LogInformation("Cart mutation completed. Operation: {Operation}", "UpdateItemQuantity");
             return await CartMutationResponseAsync(customer.Id, "Cart item quantity updated successfully.", cancellationToken);
         }
         catch (KeyNotFoundException exception)
@@ -272,6 +263,7 @@ public sealed class CartsController : ControllerBase
                 new RemoveCartItemCommand(customer.Id, variantId, requestId, expectedETag),
                 cancellationToken);
 
+            logger.LogInformation("Cart mutation completed. Operation: {Operation}", "RemoveItem");
             return await CartMutationResponseAsync(customer.Id, "Cart item removed successfully.", cancellationToken);
         }
         catch (KeyNotFoundException exception)
@@ -321,6 +313,7 @@ public sealed class CartsController : ControllerBase
                 new ClearCartCommand(customer.Id, requestId, expectedETag),
                 cancellationToken);
 
+            logger.LogInformation("Cart mutation completed. Operation: {Operation}", "ClearCart");
             return await CartMutationResponseAsync(customer.Id, "Cart cleared successfully.", cancellationToken);
         }
         catch (KeyNotFoundException exception)

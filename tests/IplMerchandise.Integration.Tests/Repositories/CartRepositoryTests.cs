@@ -1,9 +1,3 @@
-
-using IplMerchandise.Domain.Entities;
-using IplMerchandise.Infrastructure.Repositories;
-using Microsoft.Azure.Cosmos;
-using Microsoft.Extensions.Configuration;
-
 namespace IplMerchandise.Integration.Tests.Repositories;
 
 public sealed class CartRepositoryTests : IDisposable

@@ -1,5 +1,3 @@
-using IplMerchandise.Application.Abstractions.Persistence;
-
 namespace IplMerchandise.Application.Features.Franchises.Commands;
 
 public sealed record DeactivateFranchiseCommand(string FranchiseId);

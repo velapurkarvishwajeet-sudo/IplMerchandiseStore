@@ -1,11 +1,5 @@
-
 using System.Net;
 using IplMerchandise.Application.Abstractions.Persistence;
-using IplMerchandise.Domain.Entities;
-using IplMerchandise.Domain.Enums;
-using IplMerchandise.Infrastructure.Repositories;
-using Microsoft.Azure.Cosmos;
-using Microsoft.Extensions.Configuration;
 
 namespace IplMerchandise.Integration.Tests.Repositories;
 

@@ -1,5 +1,5 @@
 using System.Diagnostics;
-using Microsoft.AspNetCore.Mvc;
+using Microsoft.Azure.Cosmos;
 
 namespace IplMerchandise.Api.Middleware;
 
@@ -15,14 +15,27 @@ public sealed class ApiExceptionMiddleware(
         }
         catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
         {
-            logger.LogInformation("Request processing was cancelled by the caller.");
+            logger.LogDebug("Request processing was cancelled by the caller.");
         }
         catch (Exception exception)
         {
-            logger.LogError(
-                "Unhandled request exception. ExceptionType: {ExceptionType}; StackTrace: {StackTrace}",
-                exception.GetType().FullName,
-                exception.StackTrace);
+            if (exception is CosmosException cosmosException)
+            {
+                logger.LogError(
+                    "Unhandled Cosmos DB request failure. StatusCode: {CosmosStatusCode}; SubStatusCode: {CosmosSubStatusCode}; ActivityId: {CosmosActivityId}; RetryAfterMs: {RetryAfterMs}; StackTrace: {StackTrace}",
+                    (int)cosmosException.StatusCode,
+                    (int)cosmosException.SubStatusCode,
+                    cosmosException.ActivityId,
+                    cosmosException.RetryAfter?.TotalMilliseconds,
+                    exception.StackTrace);
+            }
+            else
+            {
+                logger.LogError(
+                    "Unhandled request exception. ExceptionType: {ExceptionType}; StackTrace: {StackTrace}",
+                    exception.GetType().FullName,
+                    exception.StackTrace);
+            }
 
             if (context.Response.HasStarted)
             {

@@ -1,5 +1,5 @@
-using IplMerchandise.Api.Contracts.Franchises;
 using IplMerchandise.Api.Contracts.Common;
+using IplMerchandise.Api.Contracts.Franchises;
 using IplMerchandise.Application.Features.Franchises.Commands;
 using IplMerchandise.Application.Features.Franchises.Queries;
 using Microsoft.AspNetCore.Authorization;
@@ -10,30 +10,23 @@ namespace IplMerchandise.Api.Controllers;
 /// <summary>
 /// Provides API endpoints for managing IPL franchises.
 /// </summary>
+/// <remarks>
+/// Initializes a new instance of the FranchisesController.
+/// </remarks>
 [ApiController]
 [Route("api/[controller]")]
 [Route("api/v1/[controller]")]
-public sealed class FranchisesController : ControllerBase
+public sealed class FranchisesController(
+    CreateFranchiseCommandHandler createFranchiseHandler,
+    GetFranchisesQueryHandler getFranchisesHandler,
+    UpdateFranchiseCommandHandler updateFranchiseHandler,
+    DeactivateFranchiseCommandHandler deactivateFranchiseHandler,
+    ILogger<FranchisesController> logger) : ControllerBase
 {
-    private readonly CreateFranchiseCommandHandler _createFranchiseHandler;
-    private readonly GetFranchisesQueryHandler _getFranchisesHandler;
-    private readonly UpdateFranchiseCommandHandler _updateFranchiseHandler;
-    private readonly DeactivateFranchiseCommandHandler _deactivateFranchiseHandler;
-
-    /// <summary>
-    /// Initializes a new instance of the FranchisesController.
-    /// </summary>
-    public FranchisesController(
-        CreateFranchiseCommandHandler createFranchiseHandler,
-        GetFranchisesQueryHandler getFranchisesHandler,
-        UpdateFranchiseCommandHandler updateFranchiseHandler,
-        DeactivateFranchiseCommandHandler deactivateFranchiseHandler)
-    {
-        _createFranchiseHandler = createFranchiseHandler;
-        _getFranchisesHandler = getFranchisesHandler;
-        _updateFranchiseHandler = updateFranchiseHandler;
-        _deactivateFranchiseHandler = deactivateFranchiseHandler;
-    }
+    private readonly CreateFranchiseCommandHandler _createFranchiseHandler = createFranchiseHandler;
+    private readonly GetFranchisesQueryHandler _getFranchisesHandler = getFranchisesHandler;
+    private readonly UpdateFranchiseCommandHandler _updateFranchiseHandler = updateFranchiseHandler;
+    private readonly DeactivateFranchiseCommandHandler _deactivateFranchiseHandler = deactivateFranchiseHandler;
 
     /// <summary>
     /// Creates a new IPL franchise.
@@ -68,6 +61,7 @@ public sealed class FranchisesController : ControllerBase
                 request.LogoUrl,
                 request.IsActive);
 
+            logger.LogInformation("Franchise mutation completed. Operation: {Operation}", "Create");
             return CreatedAtAction(
                 nameof(GetAll),
                 new { activeOnly = false },
@@ -214,6 +208,7 @@ public sealed class FranchisesController : ControllerBase
             if (franchise is null)
                 return NotFound();
 
+            logger.LogInformation("Franchise mutation completed. Operation: {Operation}", "Update");
             return Ok(new FranchiseResponse(
                 franchise.Id,
                 franchise.Name,
@@ -250,6 +245,8 @@ public sealed class FranchisesController : ControllerBase
             new DeactivateFranchiseCommand(franchiseId),
             cancellationToken);
 
+        if (deactivated)
+            logger.LogInformation("Franchise mutation completed. Operation: {Operation}", "Deactivate");
         return deactivated ? NoContent() : NotFound();
     }
 }

@@ -1,9 +1,6 @@
-
-using IplMerchandise.Application.Abstractions.Persistence;
 using IplMerchandise.Application.Features.Customers.Commands;
 using IplMerchandise.Application.Features.Customers.Commands.SetDefaultCustomerAddress;
 using IplMerchandise.Application.Features.Customers.Queries;
-using IplMerchandise.Domain.Entities;
 
 namespace IplMerchandise.Application.Tests.Features.Customers;
 

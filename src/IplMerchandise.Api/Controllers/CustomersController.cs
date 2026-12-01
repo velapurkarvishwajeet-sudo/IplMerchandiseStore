@@ -11,37 +11,28 @@ namespace IplMerchandise.Api.Controllers;
 /// <summary>
 /// Provides customer profile and address management endpoints.
 /// </summary>
+/// <remarks>
+/// Initializes the customers controller.
+/// </remarks>
 [ApiController]
 [Route("api/customers")]
 [Route("api/v1/customers")]
 [Authorize(Roles = "Customer")]
-public sealed class CustomersController : ControllerBase
+public sealed class CustomersController(
+    GetCustomerByIdentityUserIdQueryHandler getCustomerHandler,
+    UpdateCustomerProfileCommandHandler updateProfileHandler,
+    AddCustomerAddressCommandHandler addAddressHandler,
+    UpdateCustomerAddressCommandHandler updateAddressHandler,
+    SetDefaultCustomerAddressCommandHandler setDefaultAddressHandler,
+    RemoveCustomerAddressCommandHandler removeAddressHandler,
+    ILogger<CustomersController> logger) : ControllerBase
 {
-    private readonly GetCustomerByIdentityUserIdQueryHandler _getCustomerHandler;
-    private readonly UpdateCustomerProfileCommandHandler _updateProfileHandler;
-    private readonly AddCustomerAddressCommandHandler _addAddressHandler;
-    private readonly UpdateCustomerAddressCommandHandler _updateAddressHandler;
-    private readonly SetDefaultCustomerAddressCommandHandler _setDefaultAddressHandler;
-    private readonly RemoveCustomerAddressCommandHandler _removeAddressHandler;
-
-    /// <summary>
-    /// Initializes the customers controller.
-    /// </summary>
-    public CustomersController(
-        GetCustomerByIdentityUserIdQueryHandler getCustomerHandler,
-        UpdateCustomerProfileCommandHandler updateProfileHandler,
-        AddCustomerAddressCommandHandler addAddressHandler,
-        UpdateCustomerAddressCommandHandler updateAddressHandler,
-        SetDefaultCustomerAddressCommandHandler setDefaultAddressHandler,
-        RemoveCustomerAddressCommandHandler removeAddressHandler)
-    {
-        _getCustomerHandler = getCustomerHandler;
-        _updateProfileHandler = updateProfileHandler;
-        _addAddressHandler = addAddressHandler;
-        _updateAddressHandler = updateAddressHandler;
-        _setDefaultAddressHandler = setDefaultAddressHandler;
-        _removeAddressHandler = removeAddressHandler;
-    }
+    private readonly GetCustomerByIdentityUserIdQueryHandler _getCustomerHandler = getCustomerHandler;
+    private readonly UpdateCustomerProfileCommandHandler _updateProfileHandler = updateProfileHandler;
+    private readonly AddCustomerAddressCommandHandler _addAddressHandler = addAddressHandler;
+    private readonly UpdateCustomerAddressCommandHandler _updateAddressHandler = updateAddressHandler;
+    private readonly SetDefaultCustomerAddressCommandHandler _setDefaultAddressHandler = setDefaultAddressHandler;
+    private readonly RemoveCustomerAddressCommandHandler _removeAddressHandler = removeAddressHandler;
 
     /// <summary>
     /// Gets the authenticated customer's profile.
@@ -88,6 +79,7 @@ public sealed class CustomersController : ControllerBase
                     request.PhoneNumber),
                 cancellationToken);
 
+            logger.LogInformation("Customer profile mutation completed. Operation: {Operation}", "UpdateProfile");
             return Ok(new { message = "Customer profile updated successfully." });
         }
         catch (KeyNotFoundException exception)
@@ -127,6 +119,7 @@ public sealed class CustomersController : ControllerBase
                     request.IsDefault),
                 cancellationToken);
 
+            logger.LogInformation("Customer address mutation completed. Operation: {Operation}", "AddAddress");
             return Ok(new { addressId });
         }
         catch (KeyNotFoundException exception)
@@ -171,6 +164,7 @@ public sealed class CustomersController : ControllerBase
                     request.PostalCode),
                 cancellationToken);
 
+            logger.LogInformation("Customer address mutation completed. Operation: {Operation}", "UpdateAddress");
             return Ok(new { message = "Customer address updated successfully." });
         }
         catch (KeyNotFoundException exception)
@@ -208,6 +202,7 @@ public sealed class CustomersController : ControllerBase
                     addressId),
                 cancellationToken);
 
+            logger.LogInformation("Customer address mutation completed. Operation: {Operation}", "SetDefaultAddress");
             return Ok(new { message = "Default address updated successfully." });
         }
         catch (KeyNotFoundException exception)
@@ -241,6 +236,7 @@ public sealed class CustomersController : ControllerBase
                     addressId),
                 cancellationToken);
 
+            logger.LogInformation("Customer address mutation completed. Operation: {Operation}", "RemoveAddress");
             return Ok(new { message = "Customer address removed successfully." });
         }
         catch (KeyNotFoundException exception)

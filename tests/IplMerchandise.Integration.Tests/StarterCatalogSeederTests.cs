@@ -1,7 +1,5 @@
 using IplMerchandise.Application.Abstractions.Persistence;
-using IplMerchandise.Domain.Entities;
 using IplMerchandise.Infrastructure.CosmosDb;
-using Microsoft.Extensions.Logging.Abstractions;
 
 namespace IplMerchandise.Integration.Tests;
 

@@ -1,7 +1,3 @@
-
-using IplMerchandise.Application.Abstractions.Persistence;
-using IplMerchandise.Domain.Entities;
-
 namespace IplMerchandise.Application.Features.Products.Queries;
 
 /// <summary>
@@ -12,18 +8,10 @@ public sealed record GetProductsQuery(string? FranchiseId = null, bool ActiveOnl
 /// <summary>
 /// Handles product retrieval queries.
 /// </summary>
-public sealed class GetProductsQueryHandler
+public sealed class GetProductsQueryHandler(IProductRepository productRepository)
 {
-    private readonly IProductRepository _productRepository;
-
-    /// <summary>
-    /// Initializes a new instance of the GetProductsQueryHandler.
-    /// </summary>
-    public GetProductsQueryHandler(IProductRepository productRepository)
-    {
-        ArgumentNullException.ThrowIfNull(productRepository);
-        _productRepository = productRepository;
-    }
+    private readonly IProductRepository _productRepository =
+        productRepository ?? throw new ArgumentNullException(nameof(productRepository));
 
     /// <summary>
     /// Retrieves products, optionally filtered to one franchise.

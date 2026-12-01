@@ -1,5 +1,3 @@
-using System.ComponentModel.DataAnnotations;
-
 namespace IplMerchandise.Api.Models.Authentication;
 
 /// <summary>

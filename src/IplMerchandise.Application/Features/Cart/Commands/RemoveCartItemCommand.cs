@@ -1,5 +1,3 @@
-using IplMerchandise.Application.Abstractions.Persistence;
-
 namespace IplMerchandise.Application.Features.Cart.Commands;
 
 /// <summary>
@@ -14,23 +12,14 @@ public sealed record RemoveCartItemCommand(
 /// <summary>
 /// Handles removing product variants from customer carts.
 /// </summary>
-public sealed class RemoveCartItemCommandHandler
+public sealed class RemoveCartItemCommandHandler(
+    ICartRepository cartRepository,
+    ICartMutationLock cartMutationLock)
 {
-    private readonly ICartRepository _cartRepository;
-    private readonly ICartMutationLock _cartMutationLock;
-
-    /// <summary>
-    /// Initializes a new instance of the RemoveCartItemCommandHandler.
-    /// </summary>
-    public RemoveCartItemCommandHandler(
-        ICartRepository cartRepository,
-        ICartMutationLock cartMutationLock)
-    {
-        ArgumentNullException.ThrowIfNull(cartRepository);
-        ArgumentNullException.ThrowIfNull(cartMutationLock);
-        _cartRepository = cartRepository;
-        _cartMutationLock = cartMutationLock;
-    }
+    private readonly ICartRepository _cartRepository =
+        cartRepository ?? throw new ArgumentNullException(nameof(cartRepository));
+    private readonly ICartMutationLock _cartMutationLock =
+        cartMutationLock ?? throw new ArgumentNullException(nameof(cartMutationLock));
 
     /// <summary>
     /// Removes a product variant from the customer's cart.

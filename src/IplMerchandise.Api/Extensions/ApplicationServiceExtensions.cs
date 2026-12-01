@@ -7,10 +7,10 @@ using IplMerchandise.Application.Features.Franchises.Commands;
 using IplMerchandise.Application.Features.Franchises.Queries;
 using IplMerchandise.Application.Features.Inventory.Commands;
 using IplMerchandise.Application.Features.Inventory.Queries;
-using IplMerchandise.Application.Features.Products.Commands;
-using IplMerchandise.Application.Features.Products.Queries;
 using IplMerchandise.Application.Features.Orders.Commands;
 using IplMerchandise.Application.Features.Orders.Queries;
+using IplMerchandise.Application.Features.Products.Commands;
+using IplMerchandise.Application.Features.Products.Queries;
 using IplMerchandise.Application.Features.ShippingRates.Commands;
 using IplMerchandise.Application.Features.ShippingRates.Queries;
 

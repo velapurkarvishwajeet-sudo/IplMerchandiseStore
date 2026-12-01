@@ -10,23 +10,14 @@ public sealed record ClearCartCommand(string CustomerId, string? RequestId = nul
 /// <summary>
 /// Handles clearing customer carts.
 /// </summary>
-public sealed class ClearCartCommandHandler
+public sealed class ClearCartCommandHandler(
+    ICartRepository cartRepository,
+    ICartMutationLock cartMutationLock)
 {
-    private readonly ICartRepository _cartRepository;
-    private readonly ICartMutationLock _cartMutationLock;
-
-    /// <summary>
-    /// Initializes a new instance of the ClearCartCommandHandler.
-    /// </summary>
-    public ClearCartCommandHandler(
-        ICartRepository cartRepository,
-        ICartMutationLock cartMutationLock)
-    {
-        ArgumentNullException.ThrowIfNull(cartRepository);
-        ArgumentNullException.ThrowIfNull(cartMutationLock);
-        _cartRepository = cartRepository;
-        _cartMutationLock = cartMutationLock;
-    }
+    private readonly ICartRepository _cartRepository =
+        cartRepository ?? throw new ArgumentNullException(nameof(cartRepository));
+    private readonly ICartMutationLock _cartMutationLock =
+        cartMutationLock ?? throw new ArgumentNullException(nameof(cartMutationLock));
 
     /// <summary>
     /// Removes all items from the customer's cart.

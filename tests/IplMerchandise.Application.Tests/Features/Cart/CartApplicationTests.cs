@@ -1,9 +1,6 @@
-
-using IplMerchandise.Application.Abstractions.Persistence;
 using IplMerchandise.Application.Features.Cart.Commands;
 using IplMerchandise.Application.Features.Cart.Queries;
 using IplMerchandise.Application.Tests.Fakes;
-using IplMerchandise.Domain.Entities;
 using CartEntity = IplMerchandise.Domain.Entities.Cart;
 
 namespace IplMerchandise.Application.Tests.Features.Cart;

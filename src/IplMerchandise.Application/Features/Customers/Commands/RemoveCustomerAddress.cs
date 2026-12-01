@@ -1,6 +1,3 @@
-
-using IplMerchandise.Application.Abstractions.Persistence;
-
 namespace IplMerchandise.Application.Features.Customers.Commands;
 
 /// <summary>

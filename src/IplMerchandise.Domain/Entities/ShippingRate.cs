@@ -1,5 +1,3 @@
-using IplMerchandise.Domain.ValueObjects;
-
 namespace IplMerchandise.Domain.Entities;
 
 /// <summary>

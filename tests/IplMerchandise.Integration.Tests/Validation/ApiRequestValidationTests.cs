@@ -3,7 +3,6 @@ using IplMerchandise.Api.Contracts.Cart;
 using IplMerchandise.Api.Contracts.Customers;
 using IplMerchandise.Api.Contracts.Inventory;
 using IplMerchandise.Api.Contracts.Products;
-using IplMerchandise.Domain.Enums;
 
 namespace IplMerchandise.Integration.Tests.Validation;
 

@@ -1,4 +1,3 @@
-
 using Microsoft.AspNetCore.Identity;
 
 namespace IplMerchandise.Infrastructure.Identity;
@@ -6,17 +5,10 @@ namespace IplMerchandise.Infrastructure.Identity;
 /// <summary>
 /// Seeds the application roles required for authorization.
 /// </summary>
-public sealed class IdentityRoleSeeder
+public sealed class IdentityRoleSeeder(
+    RoleManager<IdentityRole> roleManager,
+    ILogger<IdentityRoleSeeder> logger)
 {
-    private readonly RoleManager<IdentityRole> _roleManager;
-
-    /// <summary>
-    /// Initializes the role seeder.
-    /// </summary>
-    public IdentityRoleSeeder(RoleManager<IdentityRole> roleManager)
-    {
-        _roleManager = roleManager;
-    }
 
     /// <summary>
     /// Creates the required application roles when they do not exist.
@@ -27,16 +19,20 @@ public sealed class IdentityRoleSeeder
 
         foreach (var role in roles)
         {
-            if (await _roleManager.RoleExistsAsync(role))
+            if (await roleManager.RoleExistsAsync(role))
             {
                 continue;
             }
 
-            var result = await _roleManager.CreateAsync(
+            var result = await roleManager.CreateAsync(
                 new IdentityRole(role));
 
             if (!result.Succeeded)
             {
+                logger.LogError(
+                    "Identity role seeding failed. FailureCategory: {FailureCategory}; IdentityErrorCount: {IdentityErrorCount}",
+                    "RoleCreationRejected",
+                    result.Errors.Count());
                 throw new InvalidOperationException(
                     $"Unable to create role '{role}': " +
                     string.Join(", ", result.Errors.Select(

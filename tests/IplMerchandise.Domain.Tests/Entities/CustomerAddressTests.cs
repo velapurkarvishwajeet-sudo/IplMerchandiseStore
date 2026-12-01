@@ -1,6 +1,3 @@
-
-using IplMerchandise.Domain.Entities;
-
 namespace IplMerchandise.Domain.Tests.Entities;
 
 public sealed class CustomerAddressTests

@@ -1,12 +1,12 @@
 
 using System.ComponentModel.DataAnnotations;
 using System.Security.Claims;
-using IplMerchandise.Api.Contracts.Inventory;
 using IplMerchandise.Api.Contracts.Common;
+using IplMerchandise.Api.Contracts.Inventory;
+using IplMerchandise.Application.Abstractions.Persistence;
 using IplMerchandise.Application.Features.Inventory.Commands;
 using IplMerchandise.Application.Features.Inventory.Queries;
 using IplMerchandise.Domain.Entities;
-using IplMerchandise.Application.Abstractions.Persistence;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
@@ -15,27 +15,21 @@ namespace IplMerchandise.Api.Controllers;
 /// <summary>
 /// Provides API endpoints for inventory management.
 /// </summary>
+/// <remarks>
+/// Initializes a new instance of the InventoryController.
+/// </remarks>
 [ApiController]
 [Route("api/inventory")]
 [Route("api/v1/inventory")]
-public sealed class InventoryController : ControllerBase
+public sealed class InventoryController(
+    AdjustInventoryStockCommandHandler adjustInventoryStockHandler,
+    GetInventoryQueryHandler getInventoryHandler,
+    GetAdminInventoryPageQueryHandler getAdminInventoryPageHandler,
+    ILogger<InventoryController> logger) : ControllerBase
 {
-    private readonly AdjustInventoryStockCommandHandler _adjustInventoryStockHandler;
-    private readonly GetInventoryQueryHandler _getInventoryHandler;
-    private readonly GetAdminInventoryPageQueryHandler _getAdminInventoryPageHandler;
-
-    /// <summary>
-    /// Initializes a new instance of the InventoryController.
-    /// </summary>
-    public InventoryController(
-        AdjustInventoryStockCommandHandler adjustInventoryStockHandler,
-        GetInventoryQueryHandler getInventoryHandler,
-        GetAdminInventoryPageQueryHandler getAdminInventoryPageHandler)
-    {
-        _adjustInventoryStockHandler = adjustInventoryStockHandler;
-        _getInventoryHandler = getInventoryHandler;
-        _getAdminInventoryPageHandler = getAdminInventoryPageHandler;
-    }
+    private readonly AdjustInventoryStockCommandHandler _adjustInventoryStockHandler = adjustInventoryStockHandler;
+    private readonly GetInventoryQueryHandler _getInventoryHandler = getInventoryHandler;
+    private readonly GetAdminInventoryPageQueryHandler _getAdminInventoryPageHandler = getAdminInventoryPageHandler;
 
     /// <summary>
     /// Adjusts stock for a product variant.
@@ -98,6 +92,7 @@ public sealed class InventoryController : ControllerBase
 
             if (!string.IsNullOrWhiteSpace(updatedInventory.ETag))
                 Response.Headers.ETag = $"\"{updatedInventory.ETag.Trim('"')}\"";
+            logger.LogInformation("Inventory mutation completed. Operation: {Operation}", "AdjustStock");
             return Ok(ToResponse(updatedInventory));
         }
         catch (ArgumentException exception)

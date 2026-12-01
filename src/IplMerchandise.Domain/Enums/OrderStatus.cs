@@ -1,4 +1,3 @@
-
 namespace IplMerchandise.Domain.Enums;
 
 /// <summary>

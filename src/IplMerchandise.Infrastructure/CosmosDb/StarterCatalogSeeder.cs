@@ -1,8 +1,3 @@
-using IplMerchandise.Application.Abstractions.Persistence;
-using IplMerchandise.Domain.Entities;
-using Microsoft.Azure.Cosmos;
-using Microsoft.Extensions.Logging;
-
 namespace IplMerchandise.Infrastructure.CosmosDb;
 
 /// <summary>Seeds a small starter catalogue without changing existing master data.</summary>
@@ -32,6 +27,11 @@ public sealed class StarterCatalogSeeder
     /// <summary>Adds missing starter franchises, products, stock, and state shipping rates, preserving existing records.</summary>
     public async Task SeedAsync(CancellationToken cancellationToken = default)
     {
+        var franchisesCreated = 0;
+        var productsCreated = 0;
+        var inventoryItemsCreated = 0;
+        var shippingRatesCreated = 0;
+
         foreach (var seed in StarterFranchises)
         {
             var franchises = await _franchiseRepository.GetAllAsync(cancellationToken: cancellationToken);
@@ -51,6 +51,7 @@ public sealed class StarterCatalogSeeder
                 try
                 {
                     await _franchiseRepository.AddAsync(franchise, cancellationToken);
+                    franchisesCreated++;
                 }
                 catch (CosmosException exception)
                     when (exception.StatusCode == System.Net.HttpStatusCode.Conflict)
@@ -61,8 +62,6 @@ public sealed class StarterCatalogSeeder
                     if (franchise is null)
                         throw;
                 }
-
-                _logger.LogInformation("Created starter franchise {FranchiseCode}.", seed.Code);
             }
 
             foreach (var productSeed in seed.Products)
@@ -92,6 +91,7 @@ public sealed class StarterCatalogSeeder
                     try
                     {
                         await _productRepository.AddAsync(product, cancellationToken);
+                        productsCreated++;
                     }
                     catch (CosmosException exception)
                         when (exception.StatusCode == System.Net.HttpStatusCode.Conflict)
@@ -103,8 +103,6 @@ public sealed class StarterCatalogSeeder
                         if (product is null)
                             throw;
                     }
-
-                    _logger.LogInformation("Created starter product {ProductId} for franchise {FranchiseCode}.", productSeed.ProductId, seed.Code);
                 }
 
                 foreach (var variant in product.Variants)
@@ -127,8 +125,7 @@ public sealed class StarterCatalogSeeder
                             productSeed.InitialStock,
                             editionSize: variant.EditionSize),
                         cancellationToken);
-
-                    _logger.LogInformation("Created starter stock for {ProductId}/{VariantId}.", product.Id, variant.Id);
+                    inventoryItemsCreated++;
                 }
             }
         }
@@ -142,7 +139,7 @@ public sealed class StarterCatalogSeeder
             try
             {
                 await _shippingRateRepository.AddAsync(rate, cancellationToken);
-                _logger.LogInformation("Created starter shipping rate for {StateCode}.", stateCode);
+                shippingRatesCreated++;
             }
             catch (CosmosException exception)
                 when (exception.StatusCode == System.Net.HttpStatusCode.Conflict)
@@ -150,6 +147,17 @@ public sealed class StarterCatalogSeeder
                 if (await _shippingRateRepository.GetByStateCodeAsync(stateCode, cancellationToken) is null)
                     throw;
             }
+        }
+
+        var totalCreated = franchisesCreated + productsCreated + inventoryItemsCreated + shippingRatesCreated;
+        if (totalCreated > 0)
+        {
+            _logger.LogInformation(
+                "Starter catalog seeding completed. FranchisesCreated: {FranchisesCreated}; ProductsCreated: {ProductsCreated}; InventoryItemsCreated: {InventoryItemsCreated}; ShippingRatesCreated: {ShippingRatesCreated}",
+                franchisesCreated,
+                productsCreated,
+                inventoryItemsCreated,
+                shippingRatesCreated);
         }
     }
 

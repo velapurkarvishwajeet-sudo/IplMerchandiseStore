@@ -1,5 +1,3 @@
-using IplMerchandise.Application.Abstractions.Persistence;
-using IplMerchandise.Domain.Entities;
 using System.Globalization;
 using System.Text;
 

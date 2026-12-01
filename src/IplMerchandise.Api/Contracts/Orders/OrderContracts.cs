@@ -1,5 +1,3 @@
-using IplMerchandise.Domain.Enums;
-
 namespace IplMerchandise.Api.Contracts.Orders;
 
 /// <summary>Represents a COD checkout request.</summary>

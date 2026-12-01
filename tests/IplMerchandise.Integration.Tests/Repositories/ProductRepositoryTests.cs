@@ -1,11 +1,5 @@
-
 using System.Text;
 using System.Text.Json;
-using IplMerchandise.Domain.Entities;
-using IplMerchandise.Infrastructure.Repositories;
-using Microsoft.Azure.Cosmos;
-using Microsoft.Extensions.Configuration;
-using Xunit;
 
 namespace IplMerchandise.Integration.Tests.Repositories;
 

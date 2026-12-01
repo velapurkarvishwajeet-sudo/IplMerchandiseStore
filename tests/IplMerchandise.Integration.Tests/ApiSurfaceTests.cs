@@ -138,7 +138,7 @@ public sealed class ApiSurfaceTests
     [Fact]
     public async Task InventoryAdjustment_ShouldRejectMissingIfMatch()
     {
-        var controller = new InventoryController(null!, null!, null!);
+        var controller = new InventoryController(null!, null!, null!, NullLogger<InventoryController>.Instance);
         var result = await controller.AdjustStock(
             new AdjustInventoryStockRequest { OnHandQuantity = 0 },
             null,
@@ -150,7 +150,7 @@ public sealed class ApiSurfaceTests
     [Fact]
     public async Task Checkout_ShouldRequireIdempotencyHeaderEvenWhenBodyKeyExists()
     {
-        var controller = new OrdersController(null!, null!, null!, null!, null!)
+        var controller = new OrdersController(null!, null!, null!, null!, null!, NullLogger<OrdersController>.Instance)
         {
             ControllerContext = new ControllerContext
             {
