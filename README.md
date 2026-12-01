@@ -92,6 +92,14 @@ The integration-test User Secrets document contains only:
 These are valid JSON examples with placeholders; do not copy the placeholder values. Existing values in both project stores are cleared/replaced on each run; no other properties are written, and prior values are not merged. Issuer, audience, token expiry, and the Cosmos database name use the non-secret defaults in `appsettings.json`. Secret prompts are hidden, and no secret values are written into tracked files.
 .NET User Secrets are local-development storage and are not encrypted, so protect the Windows user account and use an approved secret manager for shared or production deployments. Integration repository tests target the `IplMerchandiseStore` database and can create/delete test documents; use an isolated test Cosmos account/database and do not point them at production data.
 
+### Provision Azure Cosmos DB
+
+The manual GitHub Actions workflow at `.github/workflows/provision-cosmos.yml` deploys the project-specific account, database, containers, indexes, and cart-lock TTL from `infra/main.bicep`. It uses serverless throughput because the application creates containers without configuring RU/s, enables continuous 7-day backup, disables account-key authentication, and creates a user-assigned managed identity with Cosmos DB Built-in Data Contributor access so application startup can ensure the schema exists.
+
+Before running it, configure the GitHub repository secrets `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, and `AZURE_SUBSCRIPTION_ID` for an Azure app registration/service principal with a GitHub Actions federated credential. Grant that deployment identity permission to create resources and role assignments in the target subscription/resource group (for example, Contributor plus Role Based Access Control Administrator at the resource-group scope). Then run **Actions → Provision Cosmos DB → Run workflow**, providing a resource group, Azure region, and globally unique lowercase Cosmos account name.
+
+The workflow outputs the Cosmos endpoint and the user-assigned identity's client ID. Attach that identity to the API's Azure host and configure `CosmosDb__AccountEndpoint`, `CosmosDb__ManagedIdentityClientId`, `CosmosDb__DatabaseName=IplMerchandiseStore`, and `Startup__InitializeCosmosSchema=false` (the template provisions the schema). The identity is granted data access only to that database. The API uses `DefaultAzureCredential` for Entra ID when an account endpoint is configured; local development can continue using `ConnectionStrings__CosmosDb` with the Cosmos DB Emulator. The API still requires its separate SQL Server `ConnectionStrings__IdentityDb` and JWT/bootstrap settings. Public network access is enabled so a host without private networking can connect; restrict it with private endpoints or appropriate network rules before production deployment.
+
 Save the Admin password in a password manager before entering it. Start the API once after setup so startup creates or assigns the Admin account in Identity. After successful startup, remove the bootstrap password from the API secrets store (the Admin account and role assignment remain):
 
 ```powershell
@@ -109,6 +117,34 @@ Admin Console tables use server-side pagination with a default page size of 10 a
 Startup database work is configurable through the `Startup` settings. By default, the API seeds Identity roles/bootstrap administrator, ensures Cosmos DB containers and indexes exist, and seeds the starter catalogue. After the first successful setup, set `Startup:SeedIdentity=false` and `Startup:SeedStarterCatalog=false` to skip recurring seed checks. Set `Startup:InitializeCosmosSchema=false` only when the target Cosmos database and all required containers/indexes already exist; otherwise startup will skip creating them. These settings can be overridden with environment variables such as `Startup__SeedStarterCatalog=false` or local User Secrets.
 
 Readiness checks are available at `/health/ready` (Cosmos DB and Identity SQL Server); `/health/live` is a liveness-only probe. An automated hosted worker periodically reconciles durable incomplete checkout workflows. See [Backend design and operational assumptions](docs/BACKEND-DESIGN.md) for partitioning, concurrency and known limitations.
+
+### API logging and correlation
+
+The API writes structured JSON logs to stdout in UTC. Every request (GET, POST, PUT, PATCH, DELETE, health checks, and other routes) receives a fresh `X-Correlation-ID` response header; it is also included in the JSON logging scope and in generic 500 Problem Details responses. W3C `TraceId`/`SpanId` fields are added when ASP.NET Core has an active distributed-tracing activity. Use the correlation ID to find that single request, and the trace ID to connect related operations across services.
+
+Completion logs include the HTTP method, route template (not concrete path values), status code, and duration. Unhandled failures log the exception type and stack trace, but not the exception message; clients receive only a generic error and correlation ID. Request/response bodies, query strings, headers, authorization tokens, user identifiers, and document contents are deliberately not logged. Avoid enabling ASP.NET HTTP body/header logging or verbose Cosmos/EF command logging in production; review any new log fields for PII/secrets before adding them. JSON console output works for local development and container stdout collection.
+
+For this demo, use **Grafana Loki + Grafana + Grafana Alloy**. The ready-to-run local stack is in `observability/`; Alloy accepts OpenTelemetry Protocol (OTLP) logs from the API and forwards them to Loki, and Grafana is provisioned with Loki as its default data source. This avoids Docker socket access and keeps the app independent of the log store. Loki indexes stream labels rather than every log line, so only the service name is a label; correlation and trace IDs remain searchable log fields. The stack is bound to localhost, stores data in Docker volumes, and retains logs for seven days.
+
+Start the stack from the repository root. Set a strong local Grafana password first; Compose requires it and does not provide a built-in default:
+
+```powershell
+$env:GRAFANA_ADMIN_PASSWORD = Read-Host "Choose a strong local Grafana admin password"
+docker compose -f observability/docker-compose.yml up -d
+```
+
+Grafana is at `http://localhost:3000`; sign in as `admin` using the password you entered. In another PowerShell terminal, enable OTLP export and run the API:
+
+```powershell
+$env:OpenTelemetry__Logging__Enabled = "true"
+$env:OTEL_EXPORTER_OTLP_ENDPOINT = "http://localhost:4318"
+$env:OTEL_EXPORTER_OTLP_PROTOCOL = "http/protobuf"
+dotnet run --project src/IplMerchandise.Api
+```
+
+Console JSON logging remains enabled. OTLP export is opt-in and disabled by default, so the API works as before when the observability stack is stopped. In Grafana Explore, select Loki and query `{service_name="ipl-merchandise-api"}`; then search the log body/attributes for a `CorrelationId`. Stop the stack with `docker compose -f observability/docker-compose.yml down`; this keeps persisted logs. To delete the saved logs and Grafana state as well, add `-v` (destructive).
+
+For shared or production deployments, replace the demo Grafana password, secure the OTLP receiver, configure authenticated/network-restricted access, and move Loki storage/retention to match operational requirements. See the [Loki overview](https://grafana.com/docs/loki/latest/get-started/overview/), [Grafana Alloy documentation](https://grafana.com/docs/alloy/latest/), and [OpenTelemetry .NET logs guide](https://opentelemetry.io/docs/languages/dotnet/logs/).
 
 ### Build and test
 

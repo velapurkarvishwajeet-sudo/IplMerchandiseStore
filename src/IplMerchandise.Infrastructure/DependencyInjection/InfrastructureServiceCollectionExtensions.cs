@@ -1,3 +1,4 @@
+using Azure.Identity;
 using IplMerchandise.Application.Abstractions.Persistence;
 using IplMerchandise.Infrastructure.BackgroundServices;
 using IplMerchandise.Infrastructure.CosmosDb;
@@ -17,16 +18,39 @@ public static class InfrastructureServiceCollectionExtensions
         ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
         ArgumentException.ThrowIfNullOrWhiteSpace(databaseName);
 
-        services.AddSingleton(_ =>
-            new CosmosClient(
-                connectionString,
-                new CosmosClientOptions
+        return AddCosmosInfrastructure(
+            services,
+            () => new CosmosClient(connectionString, CreateCosmosClientOptions()),
+            databaseName);
+    }
+
+    public static IServiceCollection AddCosmosInfrastructureWithEntraId(
+        this IServiceCollection services,
+        string accountEndpoint,
+        string databaseName,
+        string? managedIdentityClientId = null)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(accountEndpoint);
+        ArgumentException.ThrowIfNullOrWhiteSpace(databaseName);
+
+        return AddCosmosInfrastructure(
+            services,
+            () => new CosmosClient(
+                accountEndpoint,
+                new DefaultAzureCredential(new DefaultAzureCredentialOptions
                 {
-                    ConnectionMode = ConnectionMode.Gateway,
-                    RequestTimeout = TimeSpan.FromSeconds(10),
-                    MaxRetryAttemptsOnRateLimitedRequests = 5,
-                    MaxRetryWaitTimeOnRateLimitedRequests = TimeSpan.FromSeconds(30)
-                }));
+                    ManagedIdentityClientId = managedIdentityClientId
+                }),
+                CreateCosmosClientOptions()),
+            databaseName);
+    }
+
+    private static IServiceCollection AddCosmosInfrastructure(
+        IServiceCollection services,
+        Func<CosmosClient> cosmosClientFactory,
+        string databaseName)
+    {
+        services.AddSingleton(_ => cosmosClientFactory());
 
         services.AddSingleton<CosmosDbInitializer>(serviceProvider =>
             new CosmosDbInitializer(
@@ -84,4 +108,12 @@ public static class InfrastructureServiceCollectionExtensions
 
         return services;
     }
+
+    private static CosmosClientOptions CreateCosmosClientOptions() => new()
+    {
+        ConnectionMode = ConnectionMode.Gateway,
+        RequestTimeout = TimeSpan.FromSeconds(10),
+        MaxRetryAttemptsOnRateLimitedRequests = 5,
+        MaxRetryWaitTimeOnRateLimitedRequests = TimeSpan.FromSeconds(30)
+    };
 }

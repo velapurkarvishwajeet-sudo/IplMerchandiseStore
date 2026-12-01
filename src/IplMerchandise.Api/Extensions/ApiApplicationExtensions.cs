@@ -1,3 +1,4 @@
+using IplMerchandise.Api.Middleware;
 using IplMerchandise.Infrastructure.CosmosDb;
 using IplMerchandise.Infrastructure.Identity;
 
@@ -43,7 +44,8 @@ public static class ApiApplicationExtensions
 
     public static WebApplication UseApiPipeline(this WebApplication app)
     {
-        app.UseExceptionHandler();
+        app.UseMiddleware<CorrelationIdMiddleware>();
+        app.UseMiddleware<ApiExceptionMiddleware>();
         app.UseStatusCodePages();
         if (app.Environment.IsDevelopment())
         {

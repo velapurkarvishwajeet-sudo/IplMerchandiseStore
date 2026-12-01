@@ -1,0 +1,57 @@
+name: Provision Cosmos DB
+
+on:
+  workflow_dispatch:
+    inputs:
+      resourceGroupName:
+        description: Existing or new Azure resource group for Cosmos DB
+        required: true
+        type: string
+      location:
+        description: Azure region for the account and managed identity
+        required: true
+        default: centralindia
+        type: string
+      cosmosAccountName:
+        description: Globally unique lowercase Cosmos DB account name (3-44 characters)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  provision:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Sign in to Azure with OIDC
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Provision Cosmos DB resources
+        shell: bash
+        env:
+          RESOURCE_GROUP_NAME: ${{ inputs.resourceGroupName }}
+          LOCATION: ${{ inputs.location }}
+          COSMOS_ACCOUNT_NAME: ${{ inputs.cosmosAccountName }}
+        run: |
+          set -euo pipefail
+
+          az group create \
+            --name "$RESOURCE_GROUP_NAME" \
+            --location "$LOCATION" \
+            --output none
+
+          az deployment group create \
+            --name "provision-cosmos-${GITHUB_RUN_ID}" \
+            --resource-group "$RESOURCE_GROUP_NAME" \
+            --template-file infra/main.bicep \
+            --parameters cosmosAccountName="$COSMOS_ACCOUNT_NAME" location="$LOCATION" \
+            --output json
