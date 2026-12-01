@@ -133,16 +133,13 @@ $env:GRAFANA_ADMIN_PASSWORD = Read-Host "Choose a strong local Grafana admin pas
 docker compose -f observability/docker-compose.yml up -d
 ```
 
-Grafana is at `http://localhost:3000`; sign in as `admin` using the password you entered. In another PowerShell terminal, enable OTLP export and run the API:
+Grafana is at `http://localhost:3000`; sign in as `admin` using the password you entered. Start the API with OTLP export enabled. From the repository root, this launch profile enables it automatically:
 
 ```powershell
-$env:OpenTelemetry__Logging__Enabled = "true"
-$env:OTEL_EXPORTER_OTLP_ENDPOINT = "http://localhost:4318"
-$env:OTEL_EXPORTER_OTLP_PROTOCOL = "http/protobuf"
-dotnet run --project src/IplMerchandise.Api
+dotnet run --project src/IplMerchandise.Api --launch-profile grafana-http
 ```
 
-Console JSON logging remains enabled. OTLP export is opt-in and disabled by default, so the API works as before when the observability stack is stopped. In Grafana Explore, select Loki and query `{service_name="ipl-merchandise-api"}`; then search the log body/attributes for a `CorrelationId`. Stop the stack with `docker compose -f observability/docker-compose.yml down`; this keeps persisted logs. To delete the saved logs and Grafana state as well, add `-v` (destructive).
+In Visual Studio, select the `https`, `grafana-http`, or `grafana-https` launch profile before starting the API; the `https` profile now also exports logs to Grafana. Alternatively, set `OpenTelemetry__Logging__Enabled=true`, `OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318`, and `OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf` in the API process environment. Keep the observability stack running and make an API request; if the API fails during startup, fix its required local dependencies/secrets first. Console JSON logging remains enabled. OTLP export is opt-in and disabled by default for the ordinary `http` profile, so it works as before when the observability stack is stopped. In Grafana Explore, select Loki, choose a recent time range (for example, Last 15 minutes), and query `{service_name="ipl-merchandise-api"}`; then search the log body/attributes for a `CorrelationId`. Stop the stack with `docker compose -f observability/docker-compose.yml down`; this keeps persisted logs. To delete the saved logs and Grafana state as well, add `-v` (destructive).
 
 For shared or production deployments, replace the demo Grafana password, secure the OTLP receiver, configure authenticated/network-restricted access, and move Loki storage/retention to match operational requirements. See the [Loki overview](https://grafana.com/docs/loki/latest/get-started/overview/), [Grafana Alloy documentation](https://grafana.com/docs/alloy/latest/), and [OpenTelemetry .NET logs guide](https://opentelemetry.io/docs/languages/dotnet/logs/).
 
