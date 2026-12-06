@@ -65,6 +65,7 @@ public static class ApiApplicationExtensions
     {
         app.UseMiddleware<CorrelationIdMiddleware>();
         app.UseMiddleware<ApiExceptionMiddleware>();
+
         app.UseStatusCodePages();
         if (app.Environment.IsDevelopment())
         {

@@ -21,7 +21,7 @@ Set the collection's `adminEmail` and `adminPassword` variables to those same va
 
 1. Run **Register customer** once, then **Login customer** on later runs. Its script saves `customerToken` and `customerId`.
 2. Run public franchise and product lookups. The scripts save a `franchiseId`, `productId`, and `variantId` from the first returned records.
-3. Add a customer address; its script saves `addressId`. Add a cart item before checkout. Add, update, and remove cart requests include unique `Idempotency-Key` values; use a new key for each intentional mutation.
+3. Add a customer address; its script saves `addressId`. Add a cart item before checkout. Each variant can appear only once in a cart; use the update request to change its quantity. Limited-edition variants (with a non-null edition size) allow only one unit per cart, including at checkout. Add, update, and remove cart requests include unique `Idempotency-Key` values; use a new key for each intentional mutation.
 4. Run checkout to create a COD order and save `orderId`, then list/get/cancel or use Admin fulfilment requests as appropriate. Checkout requires a shipping rate for the address state.
 5. Login as the provisioned Admin, then run the requests in **Admin-only operations**.
 6. Run **Authorization checks → Customer token must be denied franchise creation** with a valid customer token. The expected result is HTTP 403. The matching Admin request should be permitted subject to valid request data.

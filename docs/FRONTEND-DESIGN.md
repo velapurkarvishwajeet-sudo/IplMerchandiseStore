@@ -69,7 +69,7 @@ flowchart LR
 - `apiClient` adds the stored bearer token, parses JSON and Problem Details, and maps common API failures to customer-facing messages. `VITE_API_BASE_URL` can override the default `https://localhost:7163`.
 - `AuthContext` persists the access token and user summary in browser `localStorage`, clears expired or malformed sessions, and exposes authentication and role state. Do not put credentials or server secrets in Vite environment variables; client-side variables are bundled into the browser application.
 - TanStack Query is used for shared server reads such as catalogue and customer profile data. The cart has a dedicated context because it coordinates totals and multiple customer mutations.
-- `CartContext` serializes mutations in the browser, refreshes the server cart after successful mutations, and exposes snapshot and current-price totals. `cartApi` sends idempotency keys and ETag preconditions; after one stale-cart 412 it reloads the ETag and retries the same mutation key once.
+- `CartContext` serializes mutations in the browser, refreshes the server cart after successful mutations, and exposes snapshot and current-price totals. `cartApi` sends idempotency keys and ETag preconditions; after one stale-cart 412 it reloads the ETag and retries the same mutation key once. A variant can be added only once; limited-edition variants (non-null edition size) are restricted to one unit per cart, and cart action errors are shown in a popup.
 
 ## Checkout and order experience
 
