@@ -61,8 +61,8 @@ public sealed class CartsController(
             return NotFound(new ProblemDetails { Title = "Shopping cart not found", Status = 404 });
 
         SetETagHeader(cart.ETag);
-        var productsById = new Dictionary<(string FranchiseId, string ProductId), IplMerchandise.Domain.Entities.Product>();
-        var inventoryByVariant = new Dictionary<(string FranchiseId, string ProductId, string VariantId), IplMerchandise.Domain.Entities.InventoryItem>();
+        var productsById = new Dictionary<(string FranchiseId, string ProductId), Domain.Entities.Product>();
+        var inventoryByVariant = new Dictionary<(string FranchiseId, string ProductId, string VariantId), Domain.Entities.InventoryItem>();
 
         foreach (var franchiseGroup in cart.Items
             .Where(item => !string.IsNullOrWhiteSpace(item.FranchiseId))
@@ -73,6 +73,7 @@ public sealed class CartsController(
                 franchiseId,
                 franchiseGroup.Select(item => item.ProductId).Distinct().ToArray(),
                 cancellationToken);
+
             foreach (var product in products)
                 productsById[(franchiseId, product.Id)] = product;
 
@@ -80,24 +81,41 @@ public sealed class CartsController(
                 franchiseId,
                 franchiseGroup.Select(item => (item.ProductId, item.VariantId)).Distinct().ToArray(),
                 cancellationToken);
+
             foreach (var inventory in inventoryItems)
                 inventoryByVariant[(franchiseId, inventory.ProductId, inventory.VariantId)] = inventory;
         }
 
         var items = new List<CartItemResponse>(cart.Items.Count);
+
         foreach (var item in cart.Items)
         {
             productsById.TryGetValue((item.FranchiseId, item.ProductId), out var product);
+
             var variant = product?.Variants.FirstOrDefault(candidate => candidate.Id == item.VariantId);
+
             inventoryByVariant.TryGetValue((item.FranchiseId, item.ProductId, item.VariantId), out var inventory);
+
             var currentPrice = product?.Price;
             var currentStock = inventory?.SellableQuantity;
-            var available = product is { IsActive: true } && variant is { IsActive: true } && currentStock.HasValue && currentStock.Value >= item.Quantity;
-            items.Add(new CartItemResponse(item.Id, item.ProductId, item.VariantId, item.Quantity,
-                item.UnitPriceAtAdd, item.AvailableQuantityAtAdd, item.UnitPriceAtAdd * item.Quantity,
-                currentPrice, currentStock, available,
-                currentPrice.HasValue && currentPrice.Value != item.UnitPriceAtAdd,
-                currentStock.HasValue && currentStock.Value != item.AvailableQuantityAtAdd));
+
+            var available = product is { IsActive: true }
+                            && variant is { IsActive: true }
+                            && currentStock.HasValue
+                            && currentStock.Value >= item.Quantity;
+
+            items.Add(
+                new CartItemResponse(
+                    item.Id,
+                    item.ProductId,
+                    item.VariantId,
+                    item.Quantity,
+                    item.UnitPriceAtAdd,
+                    item.AvailableQuantityAtAdd,
+                    item.UnitPriceAtAdd * item.Quantity,
+                    currentPrice, currentStock, available,
+                    currentPrice.HasValue && currentPrice.Value != item.UnitPriceAtAdd,
+                    currentStock.HasValue && currentStock.Value != item.AvailableQuantityAtAdd));
         }
 
         return Ok(MapResponse(cart, items));
@@ -122,34 +140,64 @@ public sealed class CartsController(
         CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(requestId) || requestId.Length > 128)
-            return BadRequest(new ProblemDetails { Title = "Invalid idempotency key", Detail = "Supply a unique Idempotency-Key of at most 128 characters.", Status = 400 });
+            return BadRequest(new ProblemDetails
+            {
+                Title = "Invalid idempotency key",
+                Detail = "Supply a unique Idempotency-Key of at most 128 characters.",
+                Status = 400
+            });
+
         string? expectedETag = null;
         var requireCartMissing = false;
+
         if (Request.Path.StartsWithSegments("/api/v1"))
         {
             var hasMatch = !string.IsNullOrWhiteSpace(ifMatch);
             var hasNoneMatch = !string.IsNullOrWhiteSpace(ifNoneMatch);
+
             if (hasMatch == hasNoneMatch)
-                return BadRequest(new ProblemDetails { Title = "Invalid cart precondition", Detail = "Supply exactly one of If-Match with the current cart ETag or If-None-Match: * when creating a cart.", Status = 400 });
+                return BadRequest(new ProblemDetails
+                {
+                    Title = "Invalid cart precondition",
+                    Detail = "Supply exactly one of If-Match with the current cart ETag or If-None-Match: * when creating a cart.",
+                    Status = 400
+                });
+
             if (hasMatch)
             {
                 expectedETag = NormalizeEntityTag(ifMatch);
+
                 if (expectedETag is null)
-                    return BadRequest(new ProblemDetails { Title = "Invalid cart ETag", Detail = "If-Match must contain one strong cart ETag.", Status = 400 });
+                    return BadRequest(new ProblemDetails
+                    {
+                        Title = "Invalid cart ETag",
+                        Detail = "If-Match must contain one strong cart ETag.",
+                        Status = 400
+                    });
             }
             else if (!string.Equals(ifNoneMatch!.Trim(), "*", StringComparison.Ordinal))
             {
-                return BadRequest(new ProblemDetails { Title = "Invalid cart precondition", Detail = "If-None-Match must be * when creating a cart.", Status = 400 });
+                return BadRequest(new ProblemDetails
+                {
+                    Title = "Invalid cart precondition",
+                    Detail = "If-None-Match must be * when creating a cart.",
+                    Status = 400
+                });
             }
             else
             {
                 requireCartMissing = true;
             }
         }
+
         var customer = await GetCustomerAsync(cancellationToken);
 
         if (customer is null)
-            return NotFound(new ProblemDetails { Title = "Customer profile not found", Status = 404 });
+            return NotFound(new ProblemDetails
+            {
+                Title = "Customer profile not found",
+                Status = 404
+            });
 
         return await ExecuteMutationAsync(
             customer.Id,
@@ -319,19 +367,39 @@ public sealed class CartsController(
         }
         catch (KeyNotFoundException exception)
         {
-            return NotFound(new ProblemDetails { Title = "Cart reference not found", Detail = exception.Message, Status = 404 });
+            return NotFound(new ProblemDetails
+            {
+                Title = "Cart reference not found",
+                Detail = exception.Message,
+                Status = 404
+            });
         }
         catch (ArgumentException exception)
         {
-            return BadRequest(new ProblemDetails { Title = "Invalid cart mutation", Detail = exception.Message, Status = 400 });
+            return BadRequest(new ProblemDetails
+            {
+                Title = "Invalid cart mutation",
+                Detail = exception.Message,
+                Status = 400
+            });
         }
         catch (StaleWriteException exception)
         {
-            return StatusCode(412, new ProblemDetails { Title = "Cart was modified", Detail = exception.Message, Status = 412 });
+            return StatusCode(412, new ProblemDetails
+            {
+                Title = "Cart was modified",
+                Detail = exception.Message,
+                Status = 412
+            });
         }
         catch (InvalidOperationException exception)
         {
-            return Conflict(new ProblemDetails { Title = "Cart mutation conflict", Detail = exception.Message, Status = 409 });
+            return Conflict(new ProblemDetails
+            {
+                Title = "Cart mutation conflict",
+                Detail = exception.Message,
+                Status = 409
+            });
         }
     }
 

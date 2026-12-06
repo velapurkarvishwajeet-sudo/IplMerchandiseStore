@@ -60,13 +60,14 @@ public sealed class AddCartItemCommandHandler
         var cart = await _cartRepository.GetByCustomerIdAsync(command.CustomerId, cancellationToken);
 
         var fingerprint = $"add|{command.FranchiseId}|{command.ProductId}|{command.VariantId}|{command.Quantity}";
+
         var existingMutation = await CartMutationIdempotency.GetExistingAsync(
             _idempotencyRepository,
             command.CustomerId,
             command.RequestId,
             fingerprint,
             cancellationToken);
-        if (existingMutation?.Status == IplMerchandise.Domain.Enums.IdempotencyStatus.Completed)
+        if (existingMutation?.Status == IdempotencyStatus.Completed)
             return;
 
         if (command.RequireCartMissing && cart is not null)
@@ -94,6 +95,7 @@ public sealed class AddCartItemCommandHandler
         if (variant is null)
             throw new InvalidOperationException(
                 "The requested product variant was not found or is inactive.");
+
         if (variant.EditionSize.HasValue && command.Quantity > 1)
             throw new InvalidOperationException("Limited-edition items are limited to 1 per cart. Please reduce the quantity to 1.");
 
@@ -125,6 +127,7 @@ public sealed class AddCartItemCommandHandler
             fingerprint,
             existingMutation,
             cancellationToken);
+
         if (alreadyCompleted)
             return;
 

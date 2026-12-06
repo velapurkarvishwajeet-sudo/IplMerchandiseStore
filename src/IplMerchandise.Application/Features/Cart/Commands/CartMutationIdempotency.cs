@@ -54,9 +54,12 @@ internal static class CartMutationIdempotency
 
         var concurrentRecord = await repository.GetAsync(customerId, requestId, cancellationToken)
             ?? throw new InvalidOperationException("The cart mutation idempotency record could not be loaded.");
+
         ValidateRequest(concurrentRecord, fingerprint);
+
         if (concurrentRecord.Status == IdempotencyStatus.Completed)
             return (concurrentRecord, true);
+
         throw new InvalidOperationException("A cart mutation with this idempotency key is already in progress.");
     }
 
