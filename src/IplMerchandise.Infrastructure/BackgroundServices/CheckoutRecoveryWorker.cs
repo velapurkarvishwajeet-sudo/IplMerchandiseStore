@@ -28,10 +28,7 @@ public sealed class CheckoutRecoveryWorker(
             }
             catch (Exception exception)
             {
-                logger.LogError(
-                    "Checkout recovery cycle failed; the next cycle will retry durable workflows. ExceptionType: {ExceptionType}; StackTrace: {StackTrace}",
-                    exception.GetType().FullName,
-                    exception.StackTrace);
+                logger.LogError(exception, "Checkout recovery cycle failed; the next cycle will retry durable workflows.");
             }
         }
         while (await timer.WaitForNextTickAsync(stoppingToken));

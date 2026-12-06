@@ -3,8 +3,6 @@ using IplMerchandise.Api.Contracts.Customers;
 using IplMerchandise.Application.Features.Customers.Commands;
 using IplMerchandise.Application.Features.Customers.Commands.SetDefaultCustomerAddress;
 using IplMerchandise.Application.Features.Customers.Queries;
-using Microsoft.AspNetCore.Authorization;
-using Microsoft.AspNetCore.Mvc;
 
 namespace IplMerchandise.Api.Controllers;
 

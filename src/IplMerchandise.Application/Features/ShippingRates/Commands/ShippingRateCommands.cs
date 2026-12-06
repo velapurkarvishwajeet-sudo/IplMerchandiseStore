@@ -10,15 +10,24 @@ public sealed class CreateShippingRateCommandHandler(IShippingRateRepository rep
     public async Task<string> Handle(CreateShippingRateCommand command, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(command);
+
         var existing = await repository.GetByStateCodeAsync(command.StateCode, cancellationToken);
-        if (existing is not null && existing.IsActive) throw new InvalidOperationException("An active shipping rate already exists for this state.");
+
+        if (existing is not null && existing.IsActive)
+            throw new InvalidOperationException("An active shipping rate already exists for this state.");
+
         var rate = existing is null ? new ShippingRate(command.StateCode, command.ShippingCharge, command.StateName) : existing;
+
         if (existing is not null)
         {
             rate.Update(command.ShippingCharge, command.StateName);
             rate.Activate();
         }
-        if (existing is null) await repository.AddAsync(rate, cancellationToken); else await repository.SaveAsync(rate, cancellationToken);
+        if (existing is null)
+            await repository.AddAsync(rate, cancellationToken);
+        else
+            await repository.SaveAsync(rate, cancellationToken);
+
         return rate.StateCode;
     }
 }
@@ -33,7 +42,9 @@ public sealed class UpdateShippingRateCommandHandler(IShippingRateRepository rep
     public async Task Handle(UpdateShippingRateCommand command, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(command);
-        var rate = await repository.GetByStateCodeAsync(command.StateCode, cancellationToken) ?? throw new KeyNotFoundException("Shipping rate was not found.");
+        var rate = await repository.GetByStateCodeAsync(command.StateCode, cancellationToken)
+            ?? throw new KeyNotFoundException("Shipping rate was not found.");
+
         rate.Update(command.ShippingCharge, command.StateName);
         await repository.SaveAsync(rate, cancellationToken);
     }

@@ -6,8 +6,10 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace IplMerchandise.Infrastructure.DependencyInjection;
 
+/// <summary>Registers Cosmos DB persistence and recovery services.</summary>
 public static class InfrastructureServiceCollectionExtensions
 {
+    /// <summary>Registers Cosmos DB persistence using a connection string.</summary>
     public static IServiceCollection AddCosmosInfrastructure(
         this IServiceCollection services,
         string connectionString,
@@ -22,6 +24,7 @@ public static class InfrastructureServiceCollectionExtensions
             databaseName);
     }
 
+    /// <summary>Registers Cosmos DB persistence using Microsoft Entra ID.</summary>
     public static IServiceCollection AddCosmosInfrastructureWithEntraId(
         this IServiceCollection services,
         string accountEndpoint,

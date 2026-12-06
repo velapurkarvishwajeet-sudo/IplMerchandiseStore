@@ -70,9 +70,9 @@ public sealed class CancelOrderCommandHandler(IOrderRepository orderRepository, 
         var reservations = await reservationRepository.GetByOrderIdAsync(order.Id, cancellationToken);
         foreach (var reservation in reservations)
         {
-            if (reservation.Status == IplMerchandise.Domain.Enums.InventoryReservationStatus.Reserved)
+            if (reservation.Status == InventoryReservationStatus.Reserved)
                 await reservationRepository.ReleaseAsync(reservation, cancellationToken);
-            else if (reservation.Status == IplMerchandise.Domain.Enums.InventoryReservationStatus.Committed)
+            else if (reservation.Status == InventoryReservationStatus.Committed)
                 await reservationRepository.RestoreCommittedAsync(reservation, cancellationToken);
         }
 

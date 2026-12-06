@@ -43,31 +43,16 @@ public class CartTests
     }
 
     [Fact]
-    public void AddItem_Should_IncreaseQuantity_WhenVariantAlreadyExists()
+    public void AddItem_Should_RejectVariantAlreadyInCart()
     {
         var cart = new Cart("customer-123");
-
         cart.AddItem("product-1", "variant-1", 2, 499m, 10);
-        cart.AddItem("product-1", "variant-1", 3, 499m, 10);
 
-        var item = Assert.Single(cart.Items);
+        var exception = Assert.Throws<InvalidOperationException>(() =>
+            cart.AddItem("product-1", "variant-1", 3, 499m, 10));
 
-        Assert.Equal(5, item.Quantity);
-    }
-
-    [Fact]
-    public void AddItem_Should_PreservePriceAndRefreshStock_WhenVariantAlreadyExists()
-    {
-        var cart = new Cart("customer-123");
-
-        cart.AddItem("product-1", "variant-1", 2, 499m, 10);
-        cart.AddItem("product-1", "variant-1", 1, 599m, 20);
-
-        var item = Assert.Single(cart.Items);
-
-        Assert.Equal(499m, item.UnitPriceAtAdd);
-        Assert.Equal(20, item.AvailableQuantityAtAdd);
-        Assert.Equal(3, item.Quantity);
+        Assert.Equal("This item variant already exists in the cart.", exception.Message);
+        Assert.Equal(2, Assert.Single(cart.Items).Quantity);
     }
 
     [Fact]

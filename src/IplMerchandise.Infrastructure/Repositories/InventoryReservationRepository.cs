@@ -23,11 +23,14 @@ public sealed class InventoryReservationRepository : IInventoryReservationReposi
     {
         var reservationId = CreateReservationId(franchiseId, productId, orderId, variantId);
         var existingReservation = await GetByIdAsync(franchiseId, reservationId, cancellationToken);
+
         if (existingReservation is not null)
         {
             if (existingReservation.OrderId != orderId || existingReservation.Quantity != quantity)
                 throw new InvalidOperationException("The deterministic reservation ID is already bound to different checkout data.");
+
             if (existingReservation.Status == InventoryReservationStatus.Released) return null;
+
             await WriteAuditOnceAsync(existingReservation, "Reserve", cancellationToken);
             return existingReservation;
         }
@@ -35,13 +38,33 @@ public sealed class InventoryReservationRepository : IInventoryReservationReposi
         var inventory = await ReadInventoryAsync(franchiseId, productId, variantId, cancellationToken);
         if (inventory is null || inventory.SellableQuantity < quantity) return null;
 
-        var domain = new InventoryItem(inventory.Id, inventory.FranchiseId, inventory.ProductId, inventory.VariantId, inventory.OnHandQuantity, inventory.ReservedQuantity, inventory.EditionSize, inventory.TotalProducedQuantity, inventory.ETag);
+        var domain = new InventoryItem(inventory.Id,
+            inventory.FranchiseId,
+            inventory.ProductId,
+            inventory.VariantId,
+            inventory.OnHandQuantity,
+            inventory.ReservedQuantity,
+            inventory.EditionSize,
+            inventory.TotalProducedQuantity,
+            inventory.ETag);
+
         domain.ReserveStock(quantity);
-        var reservation = new InventoryReservation(reservationId, franchiseId, productId, orderId, variantId, quantity, DateTime.UtcNow.AddMinutes(30));
+
+        var reservation = new InventoryReservation(
+            reservationId,
+            franchiseId,
+            productId,
+            orderId,
+            variantId,
+            quantity,
+            DateTime.UtcNow.AddMinutes(30));
+
         var batch = _inventoryContainer.CreateTransactionalBatch(new PartitionKey(franchiseId))
             .ReplaceItem(inventory.Id, ToInventoryDocument(domain, inventory.ETag), new TransactionalBatchItemRequestOptions { IfMatchEtag = inventory.ETag })
             .CreateItem(ToReservationDocument(reservation));
+
         using var batchResponse = await batch.ExecuteAsync(cancellationToken);
+
         if (!batchResponse.IsSuccessStatusCode)
         {
             if (batchResponse.StatusCode is System.Net.HttpStatusCode.PreconditionFailed or System.Net.HttpStatusCode.Conflict)
@@ -57,22 +80,38 @@ public sealed class InventoryReservationRepository : IInventoryReservationReposi
     public async Task ReleaseAsync(InventoryReservation reservation, CancellationToken cancellationToken = default)
     {
         var current = await ReadReservationDocumentAsync(reservation.FranchiseId, reservation.Id, cancellationToken);
+
         if (current.Status == InventoryReservationStatus.Released) return;
+
         if (current.Status != InventoryReservationStatus.Reserved)
             throw new InvalidOperationException("Only active reservations can be released.");
 
         var inventory = await ReadInventoryAsync(reservation.FranchiseId, reservation.ProductId, reservation.VariantId, cancellationToken)
             ?? throw new InvalidOperationException("Cannot release a reservation without inventory state.");
-        var domain = new InventoryItem(inventory.Id, inventory.FranchiseId, inventory.ProductId, inventory.VariantId, inventory.OnHandQuantity, inventory.ReservedQuantity, inventory.EditionSize, inventory.TotalProducedQuantity, inventory.ETag);
+
+        var domain = new InventoryItem(inventory.Id,
+            inventory.FranchiseId,
+            inventory.ProductId,
+            inventory.VariantId,
+            inventory.OnHandQuantity,
+            inventory.ReservedQuantity,
+            inventory.EditionSize,
+            inventory.TotalProducedQuantity,
+            inventory.ETag);
+
         domain.ReleaseReservation(current.Quantity);
+
         var reservationDomain = ToDomain(current);
         reservationDomain.Release();
+
         var batch = _inventoryContainer.CreateTransactionalBatch(new PartitionKey(reservation.FranchiseId))
             .ReplaceItem(inventory.Id, ToInventoryDocument(domain, inventory.ETag), new TransactionalBatchItemRequestOptions { IfMatchEtag = inventory.ETag })
             .ReplaceItem(current.Id, ToReservationDocument(reservationDomain), new TransactionalBatchItemRequestOptions { IfMatchEtag = current.ETag });
+
         using var response = await batch.ExecuteAsync(cancellationToken);
         if (response.StatusCode == System.Net.HttpStatusCode.PreconditionFailed)
             throw new StaleWriteException("Inventory changed concurrently while releasing the reservation.");
+
         ThrowBatchFailure(response, "release inventory reservation");
         reservation.Release();
     }

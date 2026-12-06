@@ -1,5 +1,3 @@
-using IplMerchandise.Domain.Entities;
-
 namespace IplMerchandise.Application.Abstractions.Persistence;
 
 /// <summary>Defines persistence operations for inventory reservations.</summary>

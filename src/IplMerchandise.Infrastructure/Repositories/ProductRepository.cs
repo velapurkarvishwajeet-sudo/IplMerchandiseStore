@@ -164,6 +164,35 @@ public sealed class ProductRepository : IProductRepository
     }
 
     /// <inheritdoc />
+    public async Task<IReadOnlyList<Product>> GetByIdsAsync(
+        string franchiseId,
+        IReadOnlyCollection<string> productIds,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(franchiseId);
+        ArgumentNullException.ThrowIfNull(productIds);
+        if (productIds.Count == 0)
+            return [];
+
+        var ids = productIds.Distinct(StringComparer.Ordinal).ToArray();
+        var query = _container.GetItemLinqQueryable<ProductDocument>(
+                requestOptions: new QueryRequestOptions { PartitionKey = new PartitionKey(franchiseId) })
+            .Where(product =>
+                (product.DocumentType == "Product" || product.Name != null) &&
+                product.FranchiseId == franchiseId &&
+                ids.Contains(product.Id));
+
+        using var iterator = query.ToFeedIterator();
+        var products = new List<Product>();
+        while (iterator.HasMoreResults)
+        {
+            var response = await iterator.ReadNextAsync(cancellationToken);
+            products.AddRange(response.Select(ToDomain));
+        }
+        return products;
+    }
+
+    /// <inheritdoc />
     public async Task<IReadOnlyList<Product>> GetByFranchiseAsync(
         string? franchiseId,
         bool activeOnly = false,

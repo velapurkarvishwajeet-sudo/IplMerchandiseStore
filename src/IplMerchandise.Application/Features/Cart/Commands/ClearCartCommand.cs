@@ -12,12 +12,12 @@ public sealed record ClearCartCommand(string CustomerId, string? RequestId = nul
 /// </summary>
 public sealed class ClearCartCommandHandler(
     ICartRepository cartRepository,
-    ICartMutationLock cartMutationLock)
+    IIdempotencyRepository idempotencyRepository)
 {
     private readonly ICartRepository _cartRepository =
         cartRepository ?? throw new ArgumentNullException(nameof(cartRepository));
-    private readonly ICartMutationLock _cartMutationLock =
-        cartMutationLock ?? throw new ArgumentNullException(nameof(cartMutationLock));
+    private readonly IIdempotencyRepository _idempotencyRepository =
+        idempotencyRepository ?? throw new ArgumentNullException(nameof(idempotencyRepository));
 
     /// <summary>
     /// Removes all items from the customer's cart.
@@ -29,9 +29,6 @@ public sealed class ClearCartCommandHandler(
         ArgumentNullException.ThrowIfNull(command);
         ArgumentException.ThrowIfNullOrWhiteSpace(command.CustomerId);
 
-        await using var mutationLock = await _cartMutationLock.AcquireAsync(
-            command.CustomerId,
-            cancellationToken);
         var cart = await _cartRepository.GetByCustomerIdAsync(
             command.CustomerId,
             cancellationToken);
@@ -40,16 +37,43 @@ public sealed class ClearCartCommandHandler(
             throw new InvalidOperationException("Customer cart was not found.");
 
         const string fingerprint = "clear";
-        if (!string.IsNullOrWhiteSpace(command.RequestId) && cart.HasMutation(command.RequestId, fingerprint))
+        var existingMutation = await CartMutationIdempotency.GetExistingAsync(
+            _idempotencyRepository,
+            command.CustomerId,
+            command.RequestId,
+            fingerprint,
+            cancellationToken);
+        if (existingMutation?.Status == IplMerchandise.Domain.Enums.IdempotencyStatus.Completed)
             return;
         if (command.ExpectedETag is not null &&
             !CartETag.Matches(cart.ETag, command.ExpectedETag))
             throw new StaleWriteException("The cart ETag is stale; reload the cart before retrying.");
 
         cart.Clear();
-        if (!string.IsNullOrWhiteSpace(command.RequestId))
-            cart.RecordMutation(command.RequestId, fingerprint);
+        var (mutationRecord, alreadyCompleted) = await CartMutationIdempotency.BeginAsync(
+            _idempotencyRepository,
+            command.CustomerId,
+            command.RequestId,
+            fingerprint,
+            existingMutation,
+            cancellationToken);
+        if (alreadyCompleted)
+            return;
 
-        await _cartRepository.SaveAsync(cart, cancellationToken);
+        try
+        {
+            await _cartRepository.SaveAsync(cart, cancellationToken);
+        }
+        catch (StaleWriteException)
+        {
+            await CartMutationIdempotency.FailAsync(_idempotencyRepository, mutationRecord, cancellationToken);
+            throw;
+        }
+
+        await CartMutationIdempotency.CompleteAsync(
+            _idempotencyRepository,
+            mutationRecord,
+            cart.Id,
+            cancellationToken);
     }
 }

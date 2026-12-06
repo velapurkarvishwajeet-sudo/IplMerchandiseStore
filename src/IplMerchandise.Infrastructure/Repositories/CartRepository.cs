@@ -62,20 +62,12 @@ public sealed class CartRepository : ICartRepository
 
         try
         {
-            await _container.CreateItemAsync(document, new PartitionKey(document.CustomerId), cancellationToken: cancellationToken);
+            var response = await _container.CreateItemAsync(document, new PartitionKey(document.CustomerId), cancellationToken: cancellationToken);
+            cart.SetETag(response.ETag);
         }
         catch (CosmosException exception) when (exception.StatusCode == System.Net.HttpStatusCode.Conflict)
         {
-            var persistedCart = await GetByCustomerIdAsync(cart.CustomerId, cancellationToken);
-            if (persistedCart is not null)
-            {
-                foreach (var mutation in cart.MutationFingerprints)
-                {
-                    if (persistedCart.HasMutation(mutation.Key, mutation.Value))
-                        return;
-                }
-            }
-            throw new InvalidOperationException("A cart was created concurrently; reload it and retry with a new request ID.", exception);
+            throw new StaleWriteException("A cart was created concurrently; reload it and retry with its current ETag.", exception);
         }
     }
 
@@ -88,25 +80,22 @@ public sealed class CartRepository : ICartRepository
 
         var document = ToDocument(cart);
 
+        if (string.IsNullOrWhiteSpace(cart.ETag))
+            throw new InvalidOperationException("An ETag is required to update a persisted cart.");
+
         try
         {
-            if (string.IsNullOrWhiteSpace(cart.ETag))
-                await _container.UpsertItemAsync(document, new PartitionKey(document.CustomerId), cancellationToken: cancellationToken);
-            else
-                await _container.ReplaceItemAsync(document, document.Id, new PartitionKey(document.CustomerId), new ItemRequestOptions { IfMatchEtag = cart.ETag }, cancellationToken);
+            var response = await _container.ReplaceItemAsync(
+                document,
+                document.Id,
+                new PartitionKey(document.CustomerId),
+                new ItemRequestOptions { IfMatchEtag = cart.ETag },
+                cancellationToken);
+            cart.SetETag(response.ETag);
         }
         catch (CosmosException exception) when (exception.StatusCode == System.Net.HttpStatusCode.PreconditionFailed)
         {
-            var persistedCart = await GetByCustomerIdAsync(cart.CustomerId, cancellationToken);
-            if (!string.IsNullOrWhiteSpace(cart.LatestMutationRequestId) && persistedCart is not null &&
-                persistedCart.MutationFingerprints.TryGetValue(cart.LatestMutationRequestId, out var savedFingerprint) &&
-                cart.MutationFingerprints.TryGetValue(cart.LatestMutationRequestId, out var requestedFingerprint))
-            {
-                if (string.Equals(savedFingerprint, requestedFingerprint, StringComparison.Ordinal))
-                    return;
-                throw new InvalidOperationException("The request ID was already used with a different cart mutation.", exception);
-            }
-            throw new StaleWriteException("The cart changed concurrently; reload it and retry with a new request ID.", exception);
+            throw new StaleWriteException("The cart changed concurrently; reload it and retry with its current ETag.", exception);
         }
     }
 
@@ -118,7 +107,7 @@ public sealed class CartRepository : ICartRepository
             CustomerId = cart.CustomerId,
             CreatedAtUtc = cart.CreatedAtUtc,
             UpdatedAtUtc = cart.UpdatedAtUtc,
-            MutationFingerprints = new Dictionary<string, string>(cart.MutationFingerprints),
+            CheckoutIdempotencyKey = cart.CheckoutIdempotencyKey,
             Items = [.. cart.Items.Select(item => new CartItemDocument
             {
                 Id = item.Id,
@@ -151,7 +140,7 @@ public sealed class CartRepository : ICartRepository
             document.UpdatedAtUtc,
             items,
             document.ETag,
-            document.MutationFingerprints);
+            document.CheckoutIdempotencyKey);
     }
 
     private sealed class CartDocument
@@ -168,11 +157,11 @@ public sealed class CartRepository : ICartRepository
         [JsonProperty("updatedAtUtc")]
         public DateTime UpdatedAtUtc { get; set; }
 
+        [JsonProperty("checkoutIdempotencyKey")]
+        public string? CheckoutIdempotencyKey { get; set; }
+
         [JsonProperty("_etag", NullValueHandling = NullValueHandling.Ignore)]
         public string? ETag { get; set; }
-
-        [JsonProperty("mutationFingerprints")]
-        public Dictionary<string, string> MutationFingerprints { get; set; } = new(StringComparer.Ordinal);
 
         [JsonProperty("items")]
         public List<CartItemDocument> Items { get; set; } = [];

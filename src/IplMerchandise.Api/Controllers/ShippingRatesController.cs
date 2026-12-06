@@ -3,8 +3,6 @@ using IplMerchandise.Api.Contracts.ShippingRates;
 using IplMerchandise.Application.Features.ShippingRates.Commands;
 using IplMerchandise.Application.Features.ShippingRates.Queries;
 using IplMerchandise.Domain.Entities;
-using Microsoft.AspNetCore.Authorization;
-using Microsoft.AspNetCore.Mvc;
 
 namespace IplMerchandise.Api.Controllers;
 

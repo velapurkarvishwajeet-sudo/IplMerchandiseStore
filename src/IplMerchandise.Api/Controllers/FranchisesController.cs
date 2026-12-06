@@ -2,8 +2,6 @@ using IplMerchandise.Api.Contracts.Common;
 using IplMerchandise.Api.Contracts.Franchises;
 using IplMerchandise.Application.Features.Franchises.Commands;
 using IplMerchandise.Application.Features.Franchises.Queries;
-using Microsoft.AspNetCore.Authorization;
-using Microsoft.AspNetCore.Mvc;
 
 namespace IplMerchandise.Api.Controllers;
 

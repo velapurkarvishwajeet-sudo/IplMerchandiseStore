@@ -79,15 +79,18 @@ public sealed class UpdateProductCommandHandler(
         var otherProducts = await productRepository.GetByFranchiseAsync(
             command.FranchiseId,
             cancellationToken: cancellationToken);
+
         var existingSkus = otherProducts
             .Where(otherProduct => otherProduct.Id != product.Id)
             .SelectMany(otherProduct => otherProduct.Variants)
             .Select(variant => variant.SKU)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
         if (variants.Any(variant => existingSkus.Contains(variant.SKU)))
             throw new InvalidOperationException("A product variant SKU already exists within this franchise.");
 
         var previousPrice = product.Price;
+
         product.UpdateForAdmin(
             command.Name,
             command.Description,

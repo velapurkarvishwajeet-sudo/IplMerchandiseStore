@@ -1,5 +1,3 @@
-
-using System.ComponentModel.DataAnnotations;
 using System.Security.Claims;
 using IplMerchandise.Api.Contracts.Common;
 using IplMerchandise.Api.Contracts.Inventory;
@@ -7,8 +5,6 @@ using IplMerchandise.Application.Abstractions.Persistence;
 using IplMerchandise.Application.Features.Inventory.Commands;
 using IplMerchandise.Application.Features.Inventory.Queries;
 using IplMerchandise.Domain.Entities;
-using Microsoft.AspNetCore.Authorization;
-using Microsoft.AspNetCore.Mvc;
 
 namespace IplMerchandise.Api.Controllers;
 

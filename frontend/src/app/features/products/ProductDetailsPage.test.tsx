@@ -25,8 +25,8 @@ const mocks = vi.hoisted(() => ({
           isFeatured: true,
           createdAt: "2026-01-01T00:00:00Z",
           variants: [
-            { id: "variant-small", sku: "CSK-S", size: "S", isActive: true },
-            { id: "variant-large", sku: "CSK-L", size: "L", isActive: true },
+            { id: "variant-small", sku: "CSK-S", size: "S", editionSize: null as number | null, isActive: true },
+            { id: "variant-large", sku: "CSK-L", size: "L", editionSize: null as number | null, isActive: true },
           ],
         },
       ],
@@ -55,6 +55,7 @@ afterEach(cleanup);
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.isAuthenticated = true;
+  mocks.catalogue.data.products[0].variants[0].editionSize = null;
   mocks.addItem.mockResolvedValue(undefined);
 });
 
@@ -97,6 +98,21 @@ describe("ProductDetailsPage", () => {
       "variant-large",
       3,
     );
+  });
+
+  it("shows a clear message instead of adding multiple units of a limited edition", async () => {
+    const variant = mocks.catalogue.data.products[0].variants[0];
+    variant.editionSize = 500;
+    renderProductDetails();
+
+    fireEvent.click(screen.getByRole("button", { name: "Increase quantity" }));
+    fireEvent.click(screen.getByRole("button", { name: /Add to cart/ }));
+
+    expect(await screen.findByText(
+      "Limited-edition items are limited to 1 per cart. Please reduce the quantity to 1.",
+    )).toBeTruthy();
+    expect(mocks.addItem).not.toHaveBeenCalled();
+    variant.editionSize = null;
   });
 
   it("redirects signed-out customers to sign in and return to this product", () => {

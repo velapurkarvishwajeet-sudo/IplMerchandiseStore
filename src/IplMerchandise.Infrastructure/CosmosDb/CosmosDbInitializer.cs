@@ -1,5 +1,6 @@
 namespace IplMerchandise.Infrastructure.CosmosDb;
 
+/// <summary>Creates and updates the application's Cosmos DB containers and indexes.</summary>
 public sealed class CosmosDbInitializer
 {
     private readonly CosmosClient _cosmosClient;
@@ -18,9 +19,10 @@ public sealed class CosmosDbInitializer
         new("CartMutationLocks", "/customerId", EnableTimeToLive: true),
         new("Orders", "/customerId", [["/createdAtUtc", "/id"]]),
         new("ShippingRates", "/stateCode"),
-        new("IdempotencyRecords", "/customerId")
+        new("IdempotencyRecords", "/customerId", EnableTimeToLive: true)
     ];
 
+    /// <summary>Initializes the Cosmos DB schema initializer.</summary>
     public CosmosDbInitializer(
         CosmosClient cosmosClient,
         string databaseName,
@@ -34,6 +36,7 @@ public sealed class CosmosDbInitializer
         _logger = logger;
     }
 
+    /// <summary>Creates configured containers and applies required schema updates.</summary>
     public async Task InitializeAsync(
         CancellationToken cancellationToken = default)
     {

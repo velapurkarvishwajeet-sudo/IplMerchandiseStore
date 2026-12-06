@@ -18,7 +18,11 @@ public sealed class IdempotencyRepository : IIdempotencyRepository
     {
         try
         {
-            await _container.CreateItemAsync(ToDocument(record), new PartitionKey(record.CustomerId), cancellationToken: cancellationToken);
+            var response = await _container.CreateItemAsync(
+                ToDocument(record),
+                new PartitionKey(record.CustomerId),
+                cancellationToken: cancellationToken);
+            record.SetETag(response.ETag);
             return true;
         }
         catch (CosmosException ex) when (ex.StatusCode == System.Net.HttpStatusCode.Conflict) { return false; }
@@ -31,6 +35,7 @@ public sealed class IdempotencyRepository : IIdempotencyRepository
         try
         {
             var response = await _container.ReadItemAsync<IdempotencyDocument>(id, new PartitionKey(customerId), cancellationToken: cancellationToken);
+            response.Resource.ETag = response.ETag;
             return Restore(response.Resource);
         }
         catch (CosmosException ex) when (ex.StatusCode == System.Net.HttpStatusCode.NotFound) { return null; }
@@ -39,14 +44,30 @@ public sealed class IdempotencyRepository : IIdempotencyRepository
     /// <inheritdoc />
     public async Task SaveAsync(IdempotencyRecord record, CancellationToken cancellationToken = default)
     {
-        await _container.ReplaceItemAsync(ToDocument(record), ToDocumentId(record), new PartitionKey(record.CustomerId), cancellationToken: cancellationToken);
+        try
+        {
+            var options = record.ETag is null
+                ? null
+                : new ItemRequestOptions { IfMatchEtag = record.ETag };
+            var response = await _container.ReplaceItemAsync(
+                ToDocument(record),
+                ToDocumentId(record),
+                new PartitionKey(record.CustomerId),
+                options,
+                cancellationToken);
+            record.SetETag(response.ETag);
+        }
+        catch (CosmosException exception) when (exception.StatusCode == System.Net.HttpStatusCode.PreconditionFailed)
+        {
+            throw new StaleWriteException("The idempotency record changed during the operation; reload it before retrying.", exception);
+        }
     }
 
     /// <inheritdoc />
     public async Task<IReadOnlyList<IdempotencyRecord>> GetFailedAsync(CancellationToken cancellationToken = default)
     {
         var query = _container.GetItemLinqQueryable<IdempotencyDocument>()
-            .Where(record => record.Status == IdempotencyStatus.Failed)
+            .Where(record => record.Operation == IdempotencyOperation.Checkout && record.Status == IdempotencyStatus.Failed)
             .ToFeedIterator();
         var result = new List<IdempotencyRecord>();
         while (query.HasMoreResults)
@@ -62,8 +83,9 @@ public sealed class IdempotencyRepository : IIdempotencyRepository
     {
         var recoveryCutoffUtc = DateTime.UtcNow.AddMinutes(-2);
         var query = _container.GetItemLinqQueryable<IdempotencyDocument>()
-            .Where(record => record.Status == IdempotencyStatus.Failed ||
-                (record.Status == IdempotencyStatus.Processing && record.CreatedAtUtc <= recoveryCutoffUtc))
+            .Where(record => record.Operation == IdempotencyOperation.Checkout &&
+                (record.Status == IdempotencyStatus.Failed ||
+                (record.Status == IdempotencyStatus.Processing && record.CreatedAtUtc <= recoveryCutoffUtc)))
             .ToFeedIterator();
         var result = new List<IdempotencyRecord>();
         while (query.HasMoreResults)
@@ -85,9 +107,14 @@ public sealed class IdempotencyRepository : IIdempotencyRepository
         Status = record.Status,
         ResourceId = record.ResourceId,
         CreatedAtUtc = record.CreatedAtUtc,
-        ExpiresAtUtc = record.ExpiresAtUtc
+        ExpiresAtUtc = record.ExpiresAtUtc,
+        Operation = record.Operation,
+        CartETag = record.CartETag,
+        TimeToLiveSeconds = record.Operation == IdempotencyOperation.Checkout && record.Status == IdempotencyStatus.Processing
+            ? -1
+            : Math.Max(1, (int)Math.Ceiling((record.ExpiresAtUtc - DateTime.UtcNow).TotalSeconds))
     };
-    private static IdempotencyRecord Restore(IdempotencyDocument document) => IdempotencyRecord.Restore(document.Id, document.CustomerId, document.IdempotencyKey, document.RequestFingerprint, document.Status, document.ResourceId, document.CreatedAtUtc, document.ExpiresAtUtc);
+    private static IdempotencyRecord Restore(IdempotencyDocument document) => IdempotencyRecord.Restore(document.Id, document.CustomerId, document.IdempotencyKey, document.RequestFingerprint, document.Status, document.ResourceId, document.CreatedAtUtc, document.ExpiresAtUtc, document.Operation, document.ETag, document.CartETag);
 
     private sealed class IdempotencyDocument
     {
@@ -107,5 +134,13 @@ public sealed class IdempotencyRepository : IIdempotencyRepository
         public DateTime CreatedAtUtc { get; set; }
         [JsonProperty("expiresAtUtc")]
         public DateTime ExpiresAtUtc { get; set; }
+        [JsonProperty("operation")]
+        public IdempotencyOperation Operation { get; set; } = IdempotencyOperation.Checkout;
+        [JsonProperty("cartETag")]
+        public string? CartETag { get; set; }
+        [JsonProperty("ttl")]
+        public int TimeToLiveSeconds { get; set; }
+        [JsonProperty("_etag", NullValueHandling = NullValueHandling.Ignore)]
+        public string? ETag { get; set; }
     }
 }

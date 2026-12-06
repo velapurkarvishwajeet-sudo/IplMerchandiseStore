@@ -1,12 +1,8 @@
-using System.ComponentModel.DataAnnotations;
 using System.Security.Claims;
 using IplMerchandise.Api.Contracts.Products;
 using IplMerchandise.Application.Abstractions.Persistence;
 using IplMerchandise.Application.Features.Products.Commands;
 using IplMerchandise.Application.Features.Products.Queries;
-using IplMerchandise.Domain.Enums;
-using Microsoft.AspNetCore.Authorization;
-using Microsoft.AspNetCore.Mvc;
 
 namespace IplMerchandise.Api.Controllers;
 
@@ -71,6 +67,7 @@ public sealed class ProductsController : ControllerBase
                 Detail = "pageSize must be between 1 and 50.",
                 Status = StatusCodes.Status400BadRequest
             });
+
         if (continuationToken?.Length > 8192)
             return BadRequest(new ProblemDetails
             {
@@ -89,6 +86,7 @@ public sealed class ProductsController : ControllerBase
                 franchiseId,
                 isActive,
                 cancellationToken);
+
             var responses = new List<ProductResponse>(page.Items.Count);
             foreach (var product in page.Items)
                 responses.Add(await ToResponseAsync(product, cancellationToken));
@@ -134,6 +132,7 @@ public sealed class ProductsController : ControllerBase
         try
         {
             var actor = User.FindFirstValue(ClaimTypes.NameIdentifier) ?? User.FindFirstValue("sub");
+
             if (string.IsNullOrWhiteSpace(actor))
                 return Unauthorized(new ProblemDetails
                 {
@@ -160,8 +159,10 @@ public sealed class ProductsController : ControllerBase
                     ifMatch,
                     actor),
                 cancellationToken);
+
             if (!string.IsNullOrWhiteSpace(product.ETag))
                 Response.Headers.ETag = FormatETag(product.ETag);
+
             _logger.LogInformation("Product mutation completed. Operation: {Operation}", "Update");
             return Ok(await ToResponseAsync(product, cancellationToken));
         }

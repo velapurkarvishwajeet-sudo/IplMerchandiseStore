@@ -17,6 +17,22 @@ public interface IInventoryRepository
         string variantId,
         CancellationToken cancellationToken = default);
 
+    /// <summary>Retrieves selected product variants from one franchise inventory partition.</summary>
+    async Task<IReadOnlyList<InventoryItem>> GetByProductVariantsAsync(
+        string franchiseId,
+        IReadOnlyCollection<(string ProductId, string VariantId)> variants,
+        CancellationToken cancellationToken = default)
+    {
+        var inventoryItems = new List<InventoryItem>();
+        foreach (var (productId, variantId) in variants)
+        {
+            var inventory = await GetByProductAndVariantAsync(franchiseId, productId, variantId, cancellationToken);
+            if (inventory is not null)
+                inventoryItems.Add(inventory);
+        }
+        return inventoryItems;
+    }
+
     /// <summary>
     /// Saves an inventory item.
     /// </summary>

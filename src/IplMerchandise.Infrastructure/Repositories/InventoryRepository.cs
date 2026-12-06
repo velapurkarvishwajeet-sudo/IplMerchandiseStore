@@ -66,6 +66,39 @@ public sealed class InventoryRepository : IInventoryRepository
     }
 
     /// <inheritdoc />
+    public async Task<IReadOnlyList<InventoryItem>> GetByProductVariantsAsync(
+        string franchiseId,
+        IReadOnlyCollection<(string ProductId, string VariantId)> variants,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(franchiseId);
+        ArgumentNullException.ThrowIfNull(variants);
+        if (variants.Count == 0)
+            return [];
+
+        var productIds = variants.Select(item => item.ProductId).Distinct(StringComparer.Ordinal).ToArray();
+        var variantIds = variants.Select(item => item.VariantId).Distinct(StringComparer.Ordinal).ToArray();
+        var requestedVariants = variants.ToHashSet();
+        var query = _inventoryContainer.GetItemLinqQueryable<InventoryDocument>(
+                requestOptions: new QueryRequestOptions { PartitionKey = new PartitionKey(franchiseId) })
+            .Where(item => item.DocumentType == InventoryItemDocumentType &&
+                item.FranchiseId == franchiseId &&
+                productIds.Contains(item.ProductId) &&
+                variantIds.Contains(item.VariantId));
+
+        using var iterator = query.ToFeedIterator();
+        var inventoryItems = new List<InventoryItem>();
+        while (iterator.HasMoreResults)
+        {
+            var response = await iterator.ReadNextAsync(cancellationToken);
+            inventoryItems.AddRange(response
+                .Where(item => requestedVariants.Contains((item.ProductId, item.VariantId)))
+                .Select(ToDomain));
+        }
+        return inventoryItems;
+    }
+
+    /// <inheritdoc />
     public async Task SaveAsync(
         InventoryItem inventoryItem,
         CancellationToken cancellationToken = default)

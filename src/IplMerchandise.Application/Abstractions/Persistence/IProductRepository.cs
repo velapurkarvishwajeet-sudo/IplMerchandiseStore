@@ -29,6 +29,22 @@ public interface IProductRepository
         string productId,
         CancellationToken cancellationToken = default);
 
+    /// <summary>Retrieves specified products in one franchise partition.</summary>
+    async Task<IReadOnlyList<Product>> GetByIdsAsync(
+        string franchiseId,
+        IReadOnlyCollection<string> productIds,
+        CancellationToken cancellationToken = default)
+    {
+        var products = new List<Product>();
+        foreach (var productId in productIds)
+        {
+            var product = await GetByIdAsync(franchiseId, productId, cancellationToken);
+            if (product is not null)
+                products.Add(product);
+        }
+        return products;
+    }
+
     /// <summary>
     /// Retrieves products across all franchises or within one franchise, optionally filtering to active products.
     /// </summary>

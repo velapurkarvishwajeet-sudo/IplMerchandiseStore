@@ -26,13 +26,13 @@ public sealed class RegisterRequest
     /// Gets or sets the customer's password.
     /// </summary>
     [Required]
-    [StringLength(100, MinimumLength = 8)]
+    [StringLength(30, MinimumLength = 8)]
     public string Password { get; set; } = string.Empty;
 
     /// <summary>
     /// Gets or sets the customer's phone number.
     /// </summary>
     [IndianMobileNumber]
-    [StringLength(20)]
+    [StringLength(13)]
     public string? PhoneNumber { get; set; }
 }

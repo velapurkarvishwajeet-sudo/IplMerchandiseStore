@@ -2,9 +2,6 @@ using IplMerchandise.Api.Contracts.Common;
 using IplMerchandise.Api.Contracts.Orders;
 using IplMerchandise.Application.Features.Orders.Commands;
 using IplMerchandise.Application.Features.Orders.Queries;
-using IplMerchandise.Domain.Enums;
-using Microsoft.AspNetCore.Authorization;
-using Microsoft.AspNetCore.Mvc;
 
 namespace IplMerchandise.Api.Controllers;
 

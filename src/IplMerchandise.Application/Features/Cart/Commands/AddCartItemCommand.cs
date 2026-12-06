@@ -21,7 +21,7 @@ public sealed record AddCartItemCommand(
 public sealed class AddCartItemCommandHandler
 {
     private readonly ICartRepository _cartRepository;
-    private readonly ICartMutationLock _cartMutationLock;
+    private readonly IIdempotencyRepository _idempotencyRepository;
     private readonly IProductRepository _productRepository;
     private readonly IInventoryRepository _inventoryRepository;
 
@@ -30,16 +30,16 @@ public sealed class AddCartItemCommandHandler
     /// </summary>
     public AddCartItemCommandHandler(
         ICartRepository cartRepository,
-        ICartMutationLock cartMutationLock,
+        IIdempotencyRepository idempotencyRepository,
         IProductRepository productRepository,
         IInventoryRepository inventoryRepository)
     {
         ArgumentNullException.ThrowIfNull(cartRepository);
-        ArgumentNullException.ThrowIfNull(cartMutationLock);
+        ArgumentNullException.ThrowIfNull(idempotencyRepository);
         ArgumentNullException.ThrowIfNull(productRepository);
         ArgumentNullException.ThrowIfNull(inventoryRepository);
         _cartRepository = cartRepository;
-        _cartMutationLock = cartMutationLock;
+        _idempotencyRepository = idempotencyRepository;
         _productRepository = productRepository;
         _inventoryRepository = inventoryRepository;
     }
@@ -57,16 +57,21 @@ public sealed class AddCartItemCommandHandler
         ArgumentException.ThrowIfNullOrWhiteSpace(command.ProductId);
         ArgumentException.ThrowIfNullOrWhiteSpace(command.VariantId);
 
-        await using var mutationLock = await _cartMutationLock.AcquireAsync(
-            command.CustomerId,
-            cancellationToken);
         var cart = await _cartRepository.GetByCustomerIdAsync(command.CustomerId, cancellationToken);
+
         var fingerprint = $"add|{command.FranchiseId}|{command.ProductId}|{command.VariantId}|{command.Quantity}";
-        if (!string.IsNullOrWhiteSpace(command.RequestId) && cart?.HasMutation(command.RequestId, fingerprint) == true)
+        var existingMutation = await CartMutationIdempotency.GetExistingAsync(
+            _idempotencyRepository,
+            command.CustomerId,
+            command.RequestId,
+            fingerprint,
+            cancellationToken);
+        if (existingMutation?.Status == IplMerchandise.Domain.Enums.IdempotencyStatus.Completed)
             return;
 
         if (command.RequireCartMissing && cart is not null)
             throw new StaleWriteException("The cart already exists; reload it and retry with its current ETag.");
+
         if (command.ExpectedETag is not null &&
             !CartETag.Matches(cart?.ETag, command.ExpectedETag))
             throw new StaleWriteException("The cart ETag is stale; reload the cart before retrying.");
@@ -89,6 +94,8 @@ public sealed class AddCartItemCommandHandler
         if (variant is null)
             throw new InvalidOperationException(
                 "The requested product variant was not found or is inactive.");
+        if (variant.EditionSize.HasValue && command.Quantity > 1)
+            throw new InvalidOperationException("Limited-edition items are limited to 1 per cart. Please reduce the quantity to 1.");
 
         var inventory = await _inventoryRepository.GetByProductAndVariantAsync(
             command.FranchiseId,
@@ -111,23 +118,33 @@ public sealed class AddCartItemCommandHandler
             product.Price,
             inventory.SellableQuantity);
 
-        if (!string.IsNullOrWhiteSpace(command.RequestId))
-            cart.RecordMutation(command.RequestId, fingerprint);
+        var (mutationRecord, alreadyCompleted) = await CartMutationIdempotency.BeginAsync(
+            _idempotencyRepository,
+            command.CustomerId,
+            command.RequestId,
+            fingerprint,
+            existingMutation,
+            cancellationToken);
+        if (alreadyCompleted)
+            return;
 
-        if (isNewCart)
+        try
         {
-            try
-            {
+            if (isNewCart)
                 await _cartRepository.AddAsync(cart, cancellationToken);
-            }
-            catch (InvalidOperationException exception) when (command.RequireCartMissing)
-            {
-                throw new StaleWriteException("The cart was created concurrently; reload it and retry with its current ETag.", exception);
-            }
+            else
+                await _cartRepository.SaveAsync(cart, cancellationToken);
         }
-        else
+        catch (StaleWriteException)
         {
-            await _cartRepository.SaveAsync(cart, cancellationToken);
+            await CartMutationIdempotency.FailAsync(_idempotencyRepository, mutationRecord, cancellationToken);
+            throw;
         }
+
+        await CartMutationIdempotency.CompleteAsync(
+            _idempotencyRepository,
+            mutationRecord,
+            cart.Id,
+            cancellationToken);
     }
 }

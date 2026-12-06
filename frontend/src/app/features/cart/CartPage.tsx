@@ -6,6 +6,7 @@ import {
   Button,
   Container,
   IconButton,
+  Snackbar,
   Stack,
   Typography,
 } from "@mui/material";
@@ -91,9 +92,9 @@ export default function CartPage() {
           {itemCount} {itemCount === 1 ? "item" : "items"} in your cart
         </Typography>
 
-        {(error || actionError) && (
+        {error && (
           <Alert severity="error" sx={{ mb: 3 }}>
-            {actionError || error}
+            {error}
           </Alert>
         )}
 
@@ -242,11 +243,19 @@ export default function CartPage() {
                           size="small"
                           aria-label="Increase item quantity"
                           disabled={item.quantity >= 10}
-                          onClick={() =>
+                          onClick={() => {
+                            const variant = item.product?.variants.find(
+                              (candidate) => candidate.id === item.variantId,
+                            );
+                            if (variant?.editionSize != null) {
+                              setActionError("Limited-edition items are limited to 1 per cart. You can only keep one of this item in your cart.");
+                              return;
+                            }
                             void handleCartAction(() =>
                               updateQuantity(item.variantId, item.quantity + 1),
-                            )
-                          }
+                            );
+                          }}
+
                           sx={{ border: "1px solid #D8DDE5" }}
                         >
                           <AddRoundedIcon fontSize="small" />
@@ -320,6 +329,16 @@ export default function CartPage() {
           </Box>
         )}
       </Container>
+      <Snackbar
+        open={Boolean(actionError)}
+        autoHideDuration={4000}
+        onClose={() => setActionError("")}
+        anchorOrigin={{ vertical: "bottom", horizontal: "center" }}
+      >
+        <Alert severity="error" onClose={() => setActionError("")}>
+          {actionError}
+        </Alert>
+      </Snackbar>
     </Box>
   );
 }

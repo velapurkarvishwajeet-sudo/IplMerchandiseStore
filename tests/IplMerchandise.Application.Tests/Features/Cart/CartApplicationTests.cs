@@ -28,30 +28,33 @@ public sealed class CartApplicationTests
     }
 
     [Fact]
-    public async Task AddItem_ShouldAcquireAndReleaseCustomerCartLock()
+    public async Task AddItem_Should_RejectVariantAlreadyInCart()
     {
-        var mutationLock = new FakeCartMutationLock();
-        var handler = CreateAddCartItemHandler(cartMutationLock: mutationLock);
+        var existingCart = new CartEntity("CUSTOMER-001");
+        existingCart.AddItem("FRANCHISE-001", "PRODUCT-001", "VARIANT-001", 2, 999m, 100);
+        var cartRepository = new FakeCartRepository(existingCart);
+        var handler = CreateAddCartItemHandler(cartRepository);
 
-        await handler.Handle(CreateAddCommand());
+        var exception = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => handler.Handle(CreateAddCommand()));
 
-        Assert.Equal(["CUSTOMER-001"], mutationLock.AcquiredCustomers);
-        Assert.Equal(1, mutationLock.ReleaseCount);
+        Assert.Equal("This item variant already exists in the cart.", exception.Message);
+        Assert.Null(cartRepository.SavedCart);
+        Assert.Equal(2, Assert.Single(existingCart.Items).Quantity);
     }
 
     [Fact]
-    public async Task AddItem_Should_UpdateExistingCart_WhenCustomerAlreadyHasCart()
+    public async Task AddItem_Should_AllowDifferentVariantInExistingCart()
     {
         var existingCart = new CartEntity("CUSTOMER-001");
-
+        existingCart.AddItem("FRANCHISE-001", "PRODUCT-001", "VARIANT-OTHER", 2, 999m, 100);
         var cartRepository = new FakeCartRepository(existingCart);
         var handler = CreateAddCartItemHandler(cartRepository);
 
         await handler.Handle(CreateAddCommand());
 
-        Assert.Null(cartRepository.AddedCart);
         Assert.Same(existingCart, cartRepository.SavedCart);
-        Assert.Single(existingCart.Items);
+        Assert.Equal(2, existingCart.Items.Count);
     }
 
     [Fact]
@@ -121,6 +124,36 @@ public sealed class CartApplicationTests
     }
 
     [Fact]
+    public async Task AddItem_Should_AllowOnlyOneSimultaneousCartCreation()
+    {
+        var repository = new RacingCartRepository();
+        var idempotency = new FakeIdempotencyRepository();
+        var firstHandler = CreateAddCartItemHandler(repository, idempotencyRepository: idempotency);
+        var secondHandler = CreateAddCartItemHandler(repository, idempotencyRepository: idempotency);
+
+        var results = await Task.WhenAll(
+            TryAddAsync(firstHandler, "create-key-1"),
+            TryAddAsync(secondHandler, "create-key-2"));
+
+        Assert.Single(results, succeeded => succeeded);
+        Assert.Single(results, succeeded => !succeeded);
+        Assert.Equal("CUSTOMER-001", repository.PersistedCart!.Id);
+
+        static async Task<bool> TryAddAsync(AddCartItemCommandHandler handler, string requestId)
+        {
+            try
+            {
+                await handler.Handle(CreateAddCommand() with { RequestId = requestId });
+                return true;
+            }
+            catch (StaleWriteException)
+            {
+                return false;
+            }
+        }
+    }
+
+    [Fact]
     public async Task AddItem_Should_Reject_WhenProductDoesNotExist()
     {
         var handler = CreateAddCartItemHandler(
@@ -179,6 +212,31 @@ public sealed class CartApplicationTests
     }
 
     [Fact]
+    public async Task AddItem_Should_RejectMultipleUnitsOfLimitedEditionVariant()
+    {
+        var handler = CreateAddCartItemHandler(
+            products: [CreateProduct(editionSize: 500)]);
+
+        var exception = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => handler.Handle(CreateAddCommand(quantity: 2)));
+
+        Assert.Equal("Limited-edition items are limited to 1 per cart. Please reduce the quantity to 1.", exception.Message);
+    }
+
+    [Fact]
+    public async Task AddItem_Should_AllowOneUnitOfLimitedEditionVariant()
+    {
+        var repository = new FakeCartRepository();
+        var handler = CreateAddCartItemHandler(
+            repository,
+            products: [CreateProduct(editionSize: 500)]);
+
+        await handler.Handle(CreateAddCommand(quantity: 1));
+
+        Assert.Equal(1, Assert.Single(repository.AddedCart!.Items).Quantity);
+    }
+
+    [Fact]
     public async Task AddItem_Should_Reject_WhenQuantityExceedsAvailableStock()
     {
         var handler = CreateAddCartItemHandler(
@@ -206,7 +264,7 @@ public sealed class CartApplicationTests
 
         var handler = new AddCartItemCommandHandler(
             cartRepository,
-            new FakeCartMutationLock(),
+            new FakeIdempotencyRepository(),
             productRepository,
             inventoryRepository);
 
@@ -244,6 +302,72 @@ public sealed class CartApplicationTests
 
         Assert.Same(cart, repository.SavedCart);
         Assert.Equal(5, Assert.Single(cart.Items).Quantity);
+    }
+
+    [Fact]
+    public async Task UpdateItemQuantity_Should_AllowOnlyOneConcurrentWriteForTheSameETag()
+    {
+        var initialCart = CartEntity.Restore(
+            "CUSTOMER-001",
+            "CUSTOMER-001",
+            DateTime.UtcNow,
+            DateTime.UtcNow,
+            [CartItem.Restore("ITEM-001", "MI", "PRODUCT-001", "VARIANT-001", 2, 999m, 100)],
+            "etag-initial");
+        var repository = new ConcurrentCartRepository(initialCart);
+        var idempotency = new FakeIdempotencyRepository();
+        var firstHandler = CreateConcurrentUpdateHandler(repository, idempotency);
+        var secondHandler = CreateConcurrentUpdateHandler(repository, idempotency);
+
+        var results = await Task.WhenAll(
+            TryUpdateAsync(firstHandler, 3, "update-key-1"),
+            TryUpdateAsync(secondHandler, 4, "update-key-2"));
+
+        Assert.Single(results, succeeded => succeeded);
+        Assert.Single(results, succeeded => !succeeded);
+        Assert.True(Assert.Single(repository.PersistedCart!.Items).Quantity is 3 or 4);
+
+        static async Task<bool> TryUpdateAsync(UpdateCartItemQuantityCommandHandler handler, int quantity, string requestId)
+        {
+            try
+            {
+                await handler.Handle(new UpdateCartItemQuantityCommand(
+                    "CUSTOMER-001", "VARIANT-001", quantity, requestId, "etag-initial"));
+                return true;
+            }
+            catch (StaleWriteException)
+            {
+                return false;
+            }
+        }
+    }
+
+    [Fact]
+    public async Task UpdateItemQuantity_Should_RejectMultipleUnitsOfLimitedEditionVariant()
+    {
+        var cart = CreateCartWithItem();
+        var handler = CreateUpdateCartItemQuantityHandler(
+            new FakeCartRepository(cart),
+            editionSize: 500);
+
+        var exception = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => handler.Handle(new UpdateCartItemQuantityCommand("CUSTOMER-001", "VARIANT-001", 2)));
+
+        Assert.Equal("Limited-edition items are limited to 1 per cart. Please reduce the quantity to 1.", exception.Message);
+        Assert.Equal(2, Assert.Single(cart.Items).Quantity);
+    }
+
+    [Fact]
+    public async Task UpdateItemQuantity_Should_AllowOneUnitOfLimitedEditionVariant()
+    {
+        var cart = CreateCartWithItem();
+        var handler = CreateUpdateCartItemQuantityHandler(
+            new FakeCartRepository(cart),
+            editionSize: 500);
+
+        await handler.Handle(new UpdateCartItemQuantityCommand("CUSTOMER-001", "VARIANT-001", 1));
+
+        Assert.Equal(1, Assert.Single(cart.Items).Quantity);
     }
 
     [Fact]
@@ -296,7 +420,7 @@ public sealed class CartApplicationTests
     {
         var cart = CreateCartWithItem();
         var repository = new FakeCartRepository(cart);
-        var handler = new RemoveCartItemCommandHandler(repository, new FakeCartMutationLock());
+        var handler = new RemoveCartItemCommandHandler(repository, new FakeIdempotencyRepository());
 
         await handler.Handle(
             new RemoveCartItemCommand(
@@ -312,7 +436,7 @@ public sealed class CartApplicationTests
     {
         var handler = new RemoveCartItemCommandHandler(
             new FakeCartRepository(),
-            new FakeCartMutationLock());
+            new FakeIdempotencyRepository());
 
         await Assert.ThrowsAsync<InvalidOperationException>(
             () => handler.Handle(
@@ -327,7 +451,7 @@ public sealed class CartApplicationTests
         var cart = CreateCartWithItem();
         var handler = new RemoveCartItemCommandHandler(
             new FakeCartRepository(cart),
-            new FakeCartMutationLock());
+            new FakeIdempotencyRepository());
 
         await Assert.ThrowsAsync<KeyNotFoundException>(
             () => handler.Handle(
@@ -400,7 +524,7 @@ public sealed class CartApplicationTests
             10);
 
         var repository = new FakeCartRepository(cart);
-        var handler = new ClearCartCommandHandler(repository, new FakeCartMutationLock());
+        var handler = new ClearCartCommandHandler(repository, new FakeIdempotencyRepository());
 
         await handler.Handle(
             new ClearCartCommand("CUSTOMER-001"));
@@ -416,33 +540,33 @@ public sealed class CartApplicationTests
     {
         var handler = new ClearCartCommandHandler(
             new FakeCartRepository(),
-            new FakeCartMutationLock());
+            new FakeIdempotencyRepository());
 
         await Assert.ThrowsAsync<InvalidOperationException>(
             () => handler.Handle(
                 new ClearCartCommand("CUSTOMER-001")));
     }
 
-    private static UpdateCartItemQuantityCommandHandler CreateUpdateCartItemQuantityHandler(FakeCartRepository repository, int availableQuantity = 100)
+    private static UpdateCartItemQuantityCommandHandler CreateUpdateCartItemQuantityHandler(FakeCartRepository repository, int availableQuantity = 100, int? editionSize = null)
     {
         return new UpdateCartItemQuantityCommandHandler(
             repository,
-            new FakeCartMutationLock(),
-            new FakeProductRepository([CreateProduct()]),
+            new FakeIdempotencyRepository(),
+            new FakeProductRepository([CreateProduct(editionSize: editionSize)]),
             new FakeInventoryRepository(CreateInventory(availableQuantity)));
     }
 
     private static AddCartItemCommandHandler CreateAddCartItemHandler(
-     FakeCartRepository? cartRepository = null,
+     ICartRepository? cartRepository = null,
      IReadOnlyList<Product>? products = null,
      InventoryItem? inventory = null,
      int availableQuantity = 100,
      bool inventoryExists = true,
-     FakeCartMutationLock? cartMutationLock = null)
+     FakeIdempotencyRepository? idempotencyRepository = null)
     {
         return new AddCartItemCommandHandler(
             cartRepository ?? new FakeCartRepository(),
-            cartMutationLock ?? new FakeCartMutationLock(),
+            idempotencyRepository ?? new FakeIdempotencyRepository(),
             new FakeProductRepository(
                 products ?? [CreateProduct()]),
             new FakeInventoryRepository(
@@ -465,7 +589,8 @@ public sealed class CartApplicationTests
 
     private static Product CreateProduct(
         bool isActive = true,
-        bool variantIsActive = true)
+        bool variantIsActive = true,
+        int? editionSize = null)
     {
         return new Product(
             "PRODUCT-001",
@@ -478,6 +603,7 @@ public sealed class CartApplicationTests
                     "VARIANT-001",
                     "MI-JERSEY-M",
                     "M",
+                    editionSize,
                     isActive: variantIsActive)
             ],
             999m,
@@ -508,6 +634,104 @@ public sealed class CartApplicationTests
             100);
 
         return cart;
+    }
+
+    private static UpdateCartItemQuantityCommandHandler CreateConcurrentUpdateHandler(
+        ICartRepository repository,
+        FakeIdempotencyRepository idempotencyRepository)
+    {
+        return new UpdateCartItemQuantityCommandHandler(
+            repository,
+            idempotencyRepository,
+            new FakeProductRepository([CreateProduct()]),
+            new FakeInventoryRepository(CreateInventory()));
+    }
+
+    private sealed class RacingCartRepository : ICartRepository
+    {
+        private readonly TaskCompletionSource _bothReads = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private CartEntity? _cart;
+        private int _readCount;
+
+        public CartEntity? PersistedCart => _cart;
+
+        public async Task<CartEntity?> GetByCustomerIdAsync(string customerId, CancellationToken cancellationToken = default)
+        {
+            var snapshot = _cart;
+            if (Interlocked.Increment(ref _readCount) == 2)
+                _bothReads.TrySetResult();
+            await _bothReads.Task.WaitAsync(cancellationToken);
+            return snapshot;
+        }
+
+        public Task AddAsync(CartEntity cart, CancellationToken cancellationToken = default)
+        {
+            if (Interlocked.CompareExchange(ref _cart, cart, null) is not null)
+                throw new StaleWriteException("A cart already exists.");
+            return Task.CompletedTask;
+        }
+
+        public Task SaveAsync(CartEntity cart, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+    }
+
+    private sealed class ConcurrentCartRepository : ICartRepository
+    {
+        private readonly object _gate = new();
+        private readonly TaskCompletionSource _bothReads = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource _bothSaves = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private CartEntity _persistedCart;
+        private int _readCount;
+        private int _saveCount;
+
+        public ConcurrentCartRepository(CartEntity cart) => _persistedCart = Clone(cart);
+
+        public CartEntity? PersistedCart => Clone(_persistedCart);
+        public int SaveCount => _saveCount;
+
+        public async Task<CartEntity?> GetByCustomerIdAsync(string customerId, CancellationToken cancellationToken = default)
+        {
+            CartEntity snapshot;
+            lock (_gate)
+                snapshot = Clone(_persistedCart);
+            if (Interlocked.Increment(ref _readCount) == 2)
+                _bothReads.TrySetResult();
+            await _bothReads.Task.WaitAsync(cancellationToken);
+            return snapshot;
+        }
+
+        public Task AddAsync(CartEntity cart, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public async Task SaveAsync(CartEntity cart, CancellationToken cancellationToken = default)
+        {
+            if (Interlocked.Increment(ref _saveCount) == 2)
+                _bothSaves.TrySetResult();
+            await _bothSaves.Task.WaitAsync(cancellationToken);
+
+            lock (_gate)
+            {
+                if (!string.Equals(cart.ETag, _persistedCart.ETag, StringComparison.Ordinal))
+                    throw new StaleWriteException("The cart ETag is stale.");
+                cart.SetETag("etag-updated");
+                _persistedCart = Clone(cart);
+            }
+        }
+
+        private static CartEntity Clone(CartEntity cart) => CartEntity.Restore(
+            cart.Id,
+            cart.CustomerId,
+            cart.CreatedAtUtc,
+            cart.UpdatedAtUtc,
+            cart.Items.Select(item => CartItem.Restore(
+                item.Id,
+                item.FranchiseId,
+                item.ProductId,
+                item.VariantId,
+                item.Quantity,
+                item.UnitPriceAtAdd,
+                item.AvailableQuantityAtAdd)),
+            cart.ETag);
     }
 
     private sealed class FakeCartRepository : ICartRepository
@@ -541,7 +765,7 @@ public sealed class CartApplicationTests
             CancellationToken cancellationToken = default)
         {
             if (ThrowOnAdd)
-                throw new InvalidOperationException("A cart was created concurrently.");
+                throw new StaleWriteException("A cart was created concurrently.");
 
             AddedCart = cart;
             ReceivedCancellationToken = cancellationToken;

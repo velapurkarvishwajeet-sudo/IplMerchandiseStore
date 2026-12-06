@@ -96,6 +96,12 @@ export default function ProductDetailsPage() {
       return;
     }
 
+    if (selectedVariant.editionSize != null && quantity > 1) {
+      setSnackbarMessage("Limited-edition items are limited to 1 per cart. Please reduce the quantity to 1.");
+      setSnackbarOpen(true);
+      return;
+    }
+
     try {
       await addItem(product, selectedVariant.id, quantity);
       setSnackbarMessage(`${product.name} added to cart`);

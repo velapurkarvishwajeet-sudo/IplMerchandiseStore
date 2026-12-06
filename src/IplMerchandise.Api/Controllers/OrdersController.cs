@@ -4,9 +4,6 @@ using IplMerchandise.Application.Features.Customers.Queries;
 using IplMerchandise.Application.Features.Orders.Commands;
 using IplMerchandise.Application.Features.Orders.Queries;
 using IplMerchandise.Domain.Entities;
-using IplMerchandise.Domain.Enums;
-using Microsoft.AspNetCore.Authorization;
-using Microsoft.AspNetCore.Mvc;
 
 namespace IplMerchandise.Api.Controllers;
 
@@ -50,16 +47,46 @@ public sealed class OrdersController : ControllerBase
         {
             var isVersionedApi = Request.Path.StartsWithSegments("/api/v1");
             if (isVersionedApi && string.IsNullOrWhiteSpace(idempotencyKey))
-                return BadRequest(new ProblemDetails { Title = "Missing idempotency key", Detail = "Supply the required Idempotency-Key header.", Status = 400 });
+                return BadRequest(new ProblemDetails
+                {
+                    Title = "Missing idempotency key",
+                    Detail = "Supply the required Idempotency-Key header.",
+                    Status = 400
+                });
+
             if (request.IdempotencyKey is not null && !string.IsNullOrWhiteSpace(idempotencyKey) &&
                 !string.Equals(idempotencyKey, request.IdempotencyKey, StringComparison.Ordinal))
-                return BadRequest(new ProblemDetails { Title = "Idempotency keys do not match", Detail = "When both keys are supplied, the body idempotencyKey must exactly match the Idempotency-Key header.", Status = 400 });
+                return BadRequest(
+                    new ProblemDetails
+                    {
+                        Title = "Idempotency keys do not match",
+                        Detail = "When both keys are supplied, the body idempotencyKey must exactly match the Idempotency-Key header.",
+                        Status = 400
+                    });
+
             var key = string.IsNullOrWhiteSpace(idempotencyKey) ? request.IdempotencyKey : idempotencyKey;
             if (string.IsNullOrWhiteSpace(key))
-                return BadRequest(new ProblemDetails { Title = "Missing idempotency key", Detail = "Supply an Idempotency-Key header or legacy body idempotencyKey.", Status = 400 });
-            if (key.Length > 128) return BadRequest(new ProblemDetails { Title = "Invalid idempotency key", Detail = "The idempotency key cannot exceed 128 characters.", Status = 400 });
+                return BadRequest(new ProblemDetails
+                {
+                    Title = "Missing idempotency key",
+                    Detail = "Supply an Idempotency-Key header or legacy body idempotencyKey.",
+                    Status = 400
+                });
+
+            if (key.Length > 128) return BadRequest(new ProblemDetails
+            {
+                Title = "Invalid idempotency key",
+                Detail = "The idempotency key cannot exceed 128 characters.",
+                Status = 400
+            });
+
             var customer = await GetCustomerAsync(cancellationToken);
-            if (customer is null) return NotFound(new ProblemDetails { Title = "Customer profile not found", Status = 404 });
+            if (customer is null) return NotFound(new ProblemDetails
+            {
+                Title = "Customer profile not found",
+                Status = 404
+            });
+
             var result = await _checkoutHandler.Handle(new CheckoutCommand(customer.Id, key, request.AddressId, request.AcceptedSubtotal), cancellationToken);
             return StatusCode(StatusCodes.Status201Created, OrderResponseMapper.Map(result.Order));
         }
@@ -153,10 +180,12 @@ public sealed class OrdersController : ControllerBase
         try
         {
             var customer = await GetCustomerAsync(cancellationToken);
-            if (customer is null) return NotFound(new ProblemDetails { Title = "Customer profile not found", Status = 404 });
+            if (customer is null)
+                return NotFound(new ProblemDetails { Title = "Customer profile not found", Status = 404 });
+
             await _cancelHandler.Handle(new CancelOrderCommand(customer.Id, orderId), cancellationToken);
             _logger.LogInformation("Order mutation completed. Operation: {Operation}", "Cancel");
-            return Ok(new IplMerchandise.Api.Contracts.Common.MessageResponse("Order cancelled successfully."));
+            return Ok(new Contracts.Common.MessageResponse("Order cancelled successfully."));
         }
         catch (KeyNotFoundException exception) { return NotFound(new ProblemDetails { Title = "Order not found", Detail = exception.Message, Status = 404 }); }
         catch (InvalidOperationException ex) { return Conflict(new ProblemDetails { Title = "Order cannot be cancelled", Detail = ex.Message, Status = 409 }); }

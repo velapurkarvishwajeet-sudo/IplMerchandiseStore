@@ -16,7 +16,7 @@ public sealed record UpdateCustomerProfileRequest
 
     /// <summary>Gets the customer's optional phone number.</summary>
     [IndianMobileNumber]
-    [MaxLength(20)]
+    [MaxLength(13)]
     public string? PhoneNumber { get; init; }
 }
 

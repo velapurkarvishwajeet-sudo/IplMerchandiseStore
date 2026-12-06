@@ -2,24 +2,18 @@ namespace IplMerchandise.Application.Tests.Fakes;
 
 internal sealed class FakeCartMutationLock : ICartMutationLock
 {
-    public List<string> AcquiredCustomers { get; } = [];
-    public int ReleaseCount { get; private set; }
-
-    public Task<IAsyncDisposable> AcquireAsync(
+    public Task<ICartMutationLockLease> AcquireAsync(
         string customerId,
         CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        AcquiredCustomers.Add(customerId);
-        return Task.FromResult<IAsyncDisposable>(new Lease(() => ReleaseCount++));
+        return Task.FromResult<ICartMutationLockLease>(new Lease());
     }
 
-    private sealed class Lease(Action onDispose) : IAsyncDisposable
+    private sealed class Lease : ICartMutationLockLease
     {
-        public ValueTask DisposeAsync()
-        {
-            onDispose();
-            return ValueTask.CompletedTask;
-        }
+        public Task EnsureValidAsync() => Task.CompletedTask;
+
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 }

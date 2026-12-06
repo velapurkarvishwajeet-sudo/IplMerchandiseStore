@@ -1,12 +1,9 @@
-using System.ComponentModel.DataAnnotations;
 using System.Security.Claims;
 using IplMerchandise.Api.Contracts.Cart;
 using IplMerchandise.Application.Abstractions.Persistence;
 using IplMerchandise.Application.Features.Cart.Commands;
 using IplMerchandise.Application.Features.Cart.Queries;
 using IplMerchandise.Application.Features.Customers.Queries;
-using Microsoft.AspNetCore.Authorization;
-using Microsoft.AspNetCore.Mvc;
 
 namespace IplMerchandise.Api.Controllers;
 
@@ -64,16 +61,35 @@ public sealed class CartsController(
             return NotFound(new ProblemDetails { Title = "Shopping cart not found", Status = 404 });
 
         SetETagHeader(cart.ETag);
+        var productsById = new Dictionary<(string FranchiseId, string ProductId), IplMerchandise.Domain.Entities.Product>();
+        var inventoryByVariant = new Dictionary<(string FranchiseId, string ProductId, string VariantId), IplMerchandise.Domain.Entities.InventoryItem>();
+
+        foreach (var franchiseGroup in cart.Items
+            .Where(item => !string.IsNullOrWhiteSpace(item.FranchiseId))
+            .GroupBy(item => item.FranchiseId))
+        {
+            var franchiseId = franchiseGroup.Key;
+            var products = await _productRepository.GetByIdsAsync(
+                franchiseId,
+                franchiseGroup.Select(item => item.ProductId).Distinct().ToArray(),
+                cancellationToken);
+            foreach (var product in products)
+                productsById[(franchiseId, product.Id)] = product;
+
+            var inventoryItems = await _inventoryRepository.GetByProductVariantsAsync(
+                franchiseId,
+                franchiseGroup.Select(item => (item.ProductId, item.VariantId)).Distinct().ToArray(),
+                cancellationToken);
+            foreach (var inventory in inventoryItems)
+                inventoryByVariant[(franchiseId, inventory.ProductId, inventory.VariantId)] = inventory;
+        }
+
         var items = new List<CartItemResponse>(cart.Items.Count);
         foreach (var item in cart.Items)
         {
-            var product = string.IsNullOrWhiteSpace(item.FranchiseId)
-                ? null
-                : await _productRepository.GetByIdAsync(item.FranchiseId, item.ProductId, cancellationToken);
+            productsById.TryGetValue((item.FranchiseId, item.ProductId), out var product);
             var variant = product?.Variants.FirstOrDefault(candidate => candidate.Id == item.VariantId);
-            var inventory = product is null || variant is null
-                ? null
-                : await _inventoryRepository.GetByProductAndVariantAsync(item.FranchiseId, item.ProductId, item.VariantId, cancellationToken);
+            inventoryByVariant.TryGetValue((item.FranchiseId, item.ProductId, item.VariantId), out var inventory);
             var currentPrice = product?.Price;
             var currentStock = inventory?.SellableQuantity;
             var available = product is { IsActive: true } && variant is { IsActive: true } && currentStock.HasValue && currentStock.Value >= item.Quantity;
@@ -135,9 +151,11 @@ public sealed class CartsController(
         if (customer is null)
             return NotFound(new ProblemDetails { Title = "Customer profile not found", Status = 404 });
 
-        try
-        {
-            await _addItemHandler.Handle(
+        return await ExecuteMutationAsync(
+            customer.Id,
+            "AddItem",
+            "Item added to cart successfully.",
+            token => _addItemHandler.Handle(
                 new AddCartItemCommand(
                     customer.Id,
                     request.FranchiseId,
@@ -147,27 +165,8 @@ public sealed class CartsController(
                     requestId,
                     expectedETag,
                     requireCartMissing),
-                cancellationToken);
-
-            logger.LogInformation("Cart mutation completed. Operation: {Operation}", "AddItem");
-            return await CartMutationResponseAsync(customer.Id, "Item added to cart successfully.", cancellationToken);
-        }
-        catch (KeyNotFoundException exception)
-        {
-            return NotFound(new ProblemDetails { Title = "Cart reference not found", Detail = exception.Message, Status = 404 });
-        }
-        catch (ArgumentException exception)
-        {
-            return BadRequest(new ProblemDetails { Title = "Invalid cart mutation", Detail = exception.Message, Status = 400 });
-        }
-        catch (StaleWriteException exception)
-        {
-            return StatusCode(412, new ProblemDetails { Title = "Cart was modified", Detail = exception.Message, Status = 412 });
-        }
-        catch (InvalidOperationException exception)
-        {
-            return Conflict(new ProblemDetails { Title = "Cart mutation conflict", Detail = exception.Message, Status = 409 });
-        }
+                token),
+            cancellationToken);
     }
 
     /// <summary>
@@ -198,36 +197,19 @@ public sealed class CartsController(
         if (customer is null)
             return NotFound(new ProblemDetails { Title = "Customer profile not found", Status = 404 });
 
-        try
-        {
-            await _updateQuantityHandler.Handle(
+        return await ExecuteMutationAsync(
+            customer.Id,
+            "UpdateItemQuantity",
+            "Cart item quantity updated successfully.",
+            token => _updateQuantityHandler.Handle(
                 new UpdateCartItemQuantityCommand(
                     customer.Id,
                     variantId,
                     request.Quantity,
                     requestId,
                     expectedETag),
-                cancellationToken);
-
-            logger.LogInformation("Cart mutation completed. Operation: {Operation}", "UpdateItemQuantity");
-            return await CartMutationResponseAsync(customer.Id, "Cart item quantity updated successfully.", cancellationToken);
-        }
-        catch (KeyNotFoundException exception)
-        {
-            return NotFound(new ProblemDetails { Title = "Cart reference not found", Detail = exception.Message, Status = 404 });
-        }
-        catch (ArgumentException exception)
-        {
-            return BadRequest(new ProblemDetails { Title = "Invalid cart mutation", Detail = exception.Message, Status = 400 });
-        }
-        catch (StaleWriteException exception)
-        {
-            return StatusCode(412, new ProblemDetails { Title = "Cart was modified", Detail = exception.Message, Status = 412 });
-        }
-        catch (InvalidOperationException exception)
-        {
-            return Conflict(new ProblemDetails { Title = "Cart mutation conflict", Detail = exception.Message, Status = 409 });
-        }
+                token),
+            cancellationToken);
     }
 
     /// <summary>
@@ -257,27 +239,14 @@ public sealed class CartsController(
         if (customer is null)
             return NotFound(new ProblemDetails { Title = "Customer profile not found", Status = 404 });
 
-        try
-        {
-            await _removeItemHandler.Handle(
+        return await ExecuteMutationAsync(
+            customer.Id,
+            "RemoveItem",
+            "Cart item removed successfully.",
+            token => _removeItemHandler.Handle(
                 new RemoveCartItemCommand(customer.Id, variantId, requestId, expectedETag),
-                cancellationToken);
-
-            logger.LogInformation("Cart mutation completed. Operation: {Operation}", "RemoveItem");
-            return await CartMutationResponseAsync(customer.Id, "Cart item removed successfully.", cancellationToken);
-        }
-        catch (KeyNotFoundException exception)
-        {
-            return NotFound(new ProblemDetails { Title = "Cart reference not found", Detail = exception.Message, Status = 404 });
-        }
-        catch (StaleWriteException exception)
-        {
-            return StatusCode(412, new ProblemDetails { Title = "Cart was modified", Detail = exception.Message, Status = 412 });
-        }
-        catch (InvalidOperationException exception)
-        {
-            return Conflict(new ProblemDetails { Title = "Cart mutation conflict", Detail = exception.Message, Status = 409 });
-        }
+                token),
+            cancellationToken);
     }
 
     /// <summary>
@@ -307,30 +276,17 @@ public sealed class CartsController(
         if (customer is null)
             return NotFound(new ProblemDetails { Title = "Customer profile not found", Status = 404 });
 
-        try
-        {
-            await _clearCartHandler.Handle(
+        return await ExecuteMutationAsync(
+            customer.Id,
+            "ClearCart",
+            "Cart cleared successfully.",
+            token => _clearCartHandler.Handle(
                 new ClearCartCommand(customer.Id, requestId, expectedETag),
-                cancellationToken);
-
-            logger.LogInformation("Cart mutation completed. Operation: {Operation}", "ClearCart");
-            return await CartMutationResponseAsync(customer.Id, "Cart cleared successfully.", cancellationToken);
-        }
-        catch (KeyNotFoundException exception)
-        {
-            return NotFound(new ProblemDetails { Title = "Cart reference not found", Detail = exception.Message, Status = 404 });
-        }
-        catch (StaleWriteException exception)
-        {
-            return StatusCode(412, new ProblemDetails { Title = "Cart was modified", Detail = exception.Message, Status = 412 });
-        }
-        catch (InvalidOperationException exception)
-        {
-            return Conflict(new ProblemDetails { Title = "Cart mutation conflict", Detail = exception.Message, Status = 409 });
-        }
+                token),
+            cancellationToken);
     }
 
-    private async Task<IplMerchandise.Domain.Entities.Customer?> GetCustomerAsync(
+    private async Task<Domain.Entities.Customer?> GetCustomerAsync(
         CancellationToken cancellationToken)
     {
         var identityUserId =
@@ -346,6 +302,37 @@ public sealed class CartsController(
         return await _getCustomerHandler.Handle(
             new GetCustomerByIdentityUserIdQuery(identityUserId),
             cancellationToken);
+    }
+
+    private async Task<IActionResult> ExecuteMutationAsync(
+        string customerId,
+        string operation,
+        string successMessage,
+        Func<CancellationToken, Task> mutate,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            await mutate(cancellationToken);
+            logger.LogInformation("Cart mutation completed. Operation: {Operation}", operation);
+            return await CartMutationResponseAsync(customerId, successMessage, cancellationToken);
+        }
+        catch (KeyNotFoundException exception)
+        {
+            return NotFound(new ProblemDetails { Title = "Cart reference not found", Detail = exception.Message, Status = 404 });
+        }
+        catch (ArgumentException exception)
+        {
+            return BadRequest(new ProblemDetails { Title = "Invalid cart mutation", Detail = exception.Message, Status = 400 });
+        }
+        catch (StaleWriteException exception)
+        {
+            return StatusCode(412, new ProblemDetails { Title = "Cart was modified", Detail = exception.Message, Status = 412 });
+        }
+        catch (InvalidOperationException exception)
+        {
+            return Conflict(new ProblemDetails { Title = "Cart mutation conflict", Detail = exception.Message, Status = 409 });
+        }
     }
 
     private async Task<IActionResult> CartMutationResponseAsync(string customerId, string message, CancellationToken cancellationToken)

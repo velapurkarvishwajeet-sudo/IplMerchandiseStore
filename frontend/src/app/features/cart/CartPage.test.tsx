@@ -17,6 +17,9 @@ const mocks = vi.hoisted(() => ({
           franchiseCode: "CSK",
           color: "#F9C80E",
           franchise: "Chennai Super Kings",
+          variants: [
+            { id: "variant-medium", editionSize: null as number | null },
+          ],
         },
         variantId: "variant-medium",
         size: "M",
@@ -47,6 +50,7 @@ afterEach(cleanup);
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.isAuthenticated = true;
+  mocks.cart.items[0].product.variants[0].editionSize = null;
   mocks.cart.updateQuantity.mockResolvedValue(undefined);
   mocks.cart.removeItem.mockResolvedValue(undefined);
 });
@@ -72,6 +76,18 @@ describe("CartPage", () => {
     fireEvent.click(screen.getByRole("button", { name: "Increase item quantity" }));
 
     expect(mocks.cart.updateQuantity).toHaveBeenCalledWith("variant-medium", 3);
+  });
+
+  it("shows a clear message when increasing a limited-edition item's quantity", async () => {
+    mocks.cart.items[0].product.variants[0].editionSize = 500;
+    renderCart();
+
+    fireEvent.click(screen.getByRole("button", { name: "Increase item quantity" }));
+
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "Limited-edition items are limited to 1 per cart. You can only keep one of this item in your cart.",
+    );
+    expect(mocks.cart.updateQuantity).not.toHaveBeenCalled();
   });
 
   it("shows a cart action failure to the customer", async () => {

@@ -1,16 +1,13 @@
-using IplMerchandise.Domain.Entities;
-using IplMerchandise.Domain.Enums;
-
 namespace IplMerchandise.Application.Abstractions.Persistence;
 
 /// <summary>Defines persistence operations for customer orders.</summary>
 public interface IOrderRepository
 {
     /// <summary>Adds a new order.</summary>
-    Task AddAsync(Order order, IReadOnlyCollection<IplMerchandise.Domain.Entities.OrderStatusHistory> history, CancellationToken cancellationToken = default);
+    Task AddAsync(Order order, IReadOnlyCollection<OrderStatusHistory> history, CancellationToken cancellationToken = default);
 
     /// <summary>Saves changes to an existing order and history.</summary>
-    Task SaveAsync(Order order, IReadOnlyCollection<IplMerchandise.Domain.Entities.OrderStatusHistory> history, CancellationToken cancellationToken = default);
+    Task SaveAsync(Order order, IReadOnlyCollection<OrderStatusHistory> history, CancellationToken cancellationToken = default);
 
     /// <summary>Gets an order by identifier within a customer's partition.</summary>
     Task<Order?> GetByIdAsync(string customerId, string orderId, CancellationToken cancellationToken = default);

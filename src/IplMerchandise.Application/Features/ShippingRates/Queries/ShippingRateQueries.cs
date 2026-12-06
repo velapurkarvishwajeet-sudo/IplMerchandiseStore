@@ -42,15 +42,20 @@ public sealed class ListShippingRatesQueryHandler(IShippingRateRepository reposi
     {
         if (pageSize is < 1 or > 50)
             throw new ArgumentOutOfRangeException(nameof(pageSize), "Page size must be between 1 and 50.");
+
         if (continuationToken?.Length > 128)
             throw new ArgumentException("The continuation token exceeds the supported length.", nameof(continuationToken));
+
         if (search?.Length > 100)
             throw new ArgumentException("Search cannot exceed 100 characters.", nameof(search));
 
         var rates = await repository.GetAllAsync(activeOnly: false, cancellationToken);
+
         IEnumerable<ShippingRate> filtered = rates;
+
         if (isActive.HasValue)
             filtered = filtered.Where(rate => rate.IsActive == isActive.Value);
+
         if (!string.IsNullOrWhiteSpace(search))
         {
             var normalizedSearch = search.Trim();
@@ -60,6 +65,7 @@ public sealed class ListShippingRatesQueryHandler(IShippingRateRepository reposi
         }
 
         var offset = DecodeOffset(continuationToken);
+
         var results = filtered
             .OrderBy(rate => rate.StateName, StringComparer.OrdinalIgnoreCase)
             .ThenBy(rate => rate.StateCode, StringComparer.OrdinalIgnoreCase)

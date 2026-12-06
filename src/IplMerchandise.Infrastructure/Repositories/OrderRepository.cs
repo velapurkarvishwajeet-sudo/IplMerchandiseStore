@@ -14,14 +14,14 @@ public sealed class OrderRepository : IOrderRepository
     }
 
     /// <inheritdoc />
-    public async Task AddAsync(Order order, IReadOnlyCollection<IplMerchandise.Domain.Entities.OrderStatusHistory> history, CancellationToken cancellationToken = default)
+    public async Task AddAsync(Order order, IReadOnlyCollection<OrderStatusHistory> history, CancellationToken cancellationToken = default)
     {
         var document = ToDocument(order, history);
         await _container.CreateItemAsync(document, new PartitionKey(order.CustomerId), cancellationToken: cancellationToken);
     }
 
     /// <inheritdoc />
-    public async Task SaveAsync(Order order, IReadOnlyCollection<IplMerchandise.Domain.Entities.OrderStatusHistory> history, CancellationToken cancellationToken = default)
+    public async Task SaveAsync(Order order, IReadOnlyCollection<OrderStatusHistory> history, CancellationToken cancellationToken = default)
     {
         await _container.UpsertItemAsync(ToDocument(order, history), new PartitionKey(order.CustomerId), cancellationToken: cancellationToken);
     }
@@ -141,7 +141,7 @@ public sealed class OrderRepository : IOrderRepository
         return new OrderListingPage(response.Select(ToDomain).ToArray(), response.ContinuationToken);
     }
 
-    private static OrderDocument ToDocument(Order order, IReadOnlyCollection<IplMerchandise.Domain.Entities.OrderStatusHistory> history) => new()
+    private static OrderDocument ToDocument(Order order, IReadOnlyCollection<OrderStatusHistory> history) => new()
     {
         Id = order.Id,
         CustomerId = order.CustomerId,

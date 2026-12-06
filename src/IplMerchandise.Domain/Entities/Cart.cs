@@ -7,7 +7,6 @@ namespace IplMerchandise.Domain.Entities;
 public sealed class Cart
 {
     private readonly List<CartItem> _items = [];
-    private readonly Dictionary<string, string> _mutationFingerprints = new(StringComparer.Ordinal);
 
     /// <summary>
     /// Initializes a new instance of the Cart class.
@@ -19,7 +18,7 @@ public sealed class Cart
                 "Customer ID is required.",
                 nameof(customerId));
 
-        Id = Guid.NewGuid().ToString();
+        Id = customerId;
         CustomerId = customerId;
         CreatedAtUtc = DateTime.UtcNow;
         UpdatedAtUtc = CreatedAtUtc;
@@ -40,9 +39,6 @@ public sealed class Cart
     /// </summary>
     public IReadOnlyCollection<CartItem> Items => _items.AsReadOnly();
 
-    /// <summary>Gets the processed client mutation IDs and their request fingerprints.</summary>
-    public IReadOnlyDictionary<string, string> MutationFingerprints => _mutationFingerprints;
-
     /// <summary>
     /// Gets the cart creation timestamp in UTC.
     /// </summary>
@@ -56,8 +52,11 @@ public sealed class Cart
     /// <summary>Gets the persistence ETag used for conditional writes.</summary>
     public string? ETag { get; private set; }
 
-    /// <summary>Gets the request ID recorded by the current mutation, if any.</summary>
-    public string? LatestMutationRequestId { get; private set; }
+    /// <summary>Gets the checkout idempotency key currently holding this cart, if any.</summary>
+    public string? CheckoutIdempotencyKey { get; private set; }
+
+    /// <summary>Sets the persistence ETag returned by Cosmos DB after a successful write.</summary>
+    public void SetETag(string? etag) => ETag = etag;
 
     /// <summary>
     /// Gets the total number of product units in the cart.
@@ -71,7 +70,7 @@ public sealed class Cart
         _items.Sum(item => item.UnitPriceAtAdd * item.Quantity);
 
     /// <summary>
-    /// Adds a product variant to the cart or increases its existing quantity.
+    /// Adds a product variant to the cart if it is not already present.
     /// </summary>
     public void AddItem(
         string productId,
@@ -94,6 +93,7 @@ public sealed class Cart
         decimal unitPriceAtAdd,
         int availableQuantityAtAdd)
     {
+        EnsureNotClaimedForCheckout();
         if (string.IsNullOrWhiteSpace(productId))
             throw new ArgumentException("Product ID is required.", nameof(productId));
 
@@ -105,26 +105,23 @@ public sealed class Cart
 
         if (existingItem is not null)
         {
-            existingItem.RefreshAvailableQuantity(availableQuantityAtAdd);
             if (existingItem.ProductId != productId)
                 throw new InvalidOperationException(
                     "The variant does not belong to the specified product.");
 
-            existingItem.IncreaseQuantity(quantity);
-        }
-        else
-        {
-            var item = new CartItem(
-                franchiseId,
-                productId,
-                variantId,
-                quantity,
-                unitPriceAtAdd,
-                availableQuantityAtAdd);
-
-            _items.Add(item);
+            throw new InvalidOperationException(
+                "This item variant already exists in the cart.");
         }
 
+        var item = new CartItem(
+            franchiseId,
+            productId,
+            variantId,
+            quantity,
+            unitPriceAtAdd,
+            availableQuantityAtAdd);
+
+        _items.Add(item);
         UpdateTimestamp();
     }
 
@@ -133,6 +130,7 @@ public sealed class Cart
     /// </summary>
     public void UpdateItemQuantity(string variantId, int quantity)
     {
+        EnsureNotClaimedForCheckout();
         var item = GetItem(variantId);
 
         item.UpdateQuantity(quantity);
@@ -145,6 +143,7 @@ public sealed class Cart
     /// </summary>
     public void RemoveItem(string variantId)
     {
+        EnsureNotClaimedForCheckout();
         var item = GetItem(variantId);
 
         _items.Remove(item);
@@ -155,35 +154,49 @@ public sealed class Cart
     /// <summary>
     /// Removes all items from the cart.
     /// </summary>
-    public bool HasMutation(string requestId, string fingerprint)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(requestId);
-        if (requestId.Length > 128)
-            throw new ArgumentOutOfRangeException(nameof(requestId), "Request IDs cannot exceed 128 characters.");
-        ArgumentException.ThrowIfNullOrWhiteSpace(fingerprint);
-        if (!_mutationFingerprints.TryGetValue(requestId, out var savedFingerprint))
-            return false;
-        if (!string.Equals(savedFingerprint, fingerprint, StringComparison.Ordinal))
-            throw new InvalidOperationException("The request ID was already used with a different cart mutation.");
-        return true;
-    }
-
-    /// <summary>Records a client request ID and its immutable mutation fingerprint.</summary>
-    public void RecordMutation(string requestId, string fingerprint)
-    {
-        if (HasMutation(requestId, fingerprint))
-            return;
-        _mutationFingerprints.Add(requestId, fingerprint);
-        LatestMutationRequestId = requestId;
-    }
-
     public void Clear()
     {
+        EnsureNotClaimedForCheckout();
         if (_items.Count == 0)
             return;
 
         _items.Clear();
 
+        UpdateTimestamp();
+    }
+
+    /// <summary>Claims the cart for a checkout until it is completed or released.</summary>
+    public void ClaimForCheckout(string idempotencyKey)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(idempotencyKey);
+
+        if (idempotencyKey.Length > 128)
+            throw new ArgumentOutOfRangeException(nameof(idempotencyKey), "Idempotency keys cannot exceed 128 characters.");
+
+        var normalizedKey = idempotencyKey.Trim();
+
+        if (CheckoutIdempotencyKey is not null &&
+            !string.Equals(CheckoutIdempotencyKey, normalizedKey, StringComparison.Ordinal))
+            throw new InvalidOperationException("The cart is already being checked out.");
+
+        CheckoutIdempotencyKey = normalizedKey;
+        UpdateTimestamp();
+    }
+
+    /// <summary>Completes the owning checkout and removes the cart's ordered items.</summary>
+    public void CompleteCheckout(string idempotencyKey)
+    {
+        EnsureCheckoutOwner(idempotencyKey);
+        _items.Clear();
+        CheckoutIdempotencyKey = null;
+        UpdateTimestamp();
+    }
+
+    /// <summary>Releases a checkout claim without changing the cart items.</summary>
+    public void ReleaseCheckoutClaim(string idempotencyKey)
+    {
+        EnsureCheckoutOwner(idempotencyKey);
+        CheckoutIdempotencyKey = null;
         UpdateTimestamp();
     }
 
@@ -197,7 +210,7 @@ public sealed class Cart
         DateTime updatedAtUtc,
         IEnumerable<CartItem> items,
         string? etag = null,
-        IReadOnlyDictionary<string, string>? mutationFingerprints = null)
+        string? checkoutIdempotencyKey = null)
     {
         if (string.IsNullOrWhiteSpace(id))
             throw new ArgumentException("Cart ID is required.", nameof(id));
@@ -209,17 +222,24 @@ public sealed class Cart
             Id = id,
             CreatedAtUtc = createdAtUtc,
             UpdatedAtUtc = updatedAtUtc,
-            ETag = etag
+            ETag = etag,
+            CheckoutIdempotencyKey = checkoutIdempotencyKey
         };
 
         cart._items.AddRange(items);
-        if (mutationFingerprints is not null)
-        {
-            foreach (var mutation in mutationFingerprints)
-                cart._mutationFingerprints.Add(mutation.Key, mutation.Value);
-        }
-
         return cart;
+    }
+
+    private void EnsureNotClaimedForCheckout()
+    {
+        if (CheckoutIdempotencyKey is not null)
+            throw new InvalidOperationException("The cart is being checked out and cannot be changed.");
+    }
+
+    private void EnsureCheckoutOwner(string idempotencyKey)
+    {
+        if (!string.Equals(CheckoutIdempotencyKey, idempotencyKey, StringComparison.Ordinal))
+            throw new InvalidOperationException("The checkout does not own this cart claim.");
     }
 
     private CartItem GetItem(string variantId)
