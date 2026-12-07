@@ -39,6 +39,7 @@ export default function ProductDetailsPage() {
 
   const [selectedVariantId, setSelectedVariantId] = useState("");
   const [snackbarMessage, setSnackbarMessage] = useState("");
+  const [variantError, setVariantError] = useState("");
   const [quantity, setQuantity] = useState(1);
   const [snackbarOpen, setSnackbarOpen] = useState(false);
 
@@ -83,13 +84,15 @@ export default function ProductDetailsPage() {
   }
 
   const selectedVariant =
-    product.variants.find((variant) => variant.id === selectedVariantId) ??
-    product.variants[0];
+    product.variants.find((variant) => variant.id === selectedVariantId);
 
   const isJersey = product.category === "Jerseys";
 
   const handleAddToCart = async () => {
-    if (!selectedVariant) return;
+    if (!selectedVariant) {
+      setVariantError(isJersey ? "Please select a size" : "Please select a variant");
+      return;
+    }
 
     if (!isAuthenticated) {
       navigate(`/login?returnTo=${encodeURIComponent(location.pathname)}`);
@@ -158,13 +161,17 @@ export default function ProductDetailsPage() {
             <Box sx={{ mb: 3 }}>
               <Typography sx={{ fontSize: 13, fontWeight: 800, mb: 1.5 }}>
                 {isJersey ? "Select size" : "Select variant"}
+                <Typography component="span" sx={{ color: "#D92127", ml: 0.5 }}>*</Typography>
               </Typography>
-              <Stack direction="row" spacing={1} sx={{ flexWrap: "wrap", gap: 1 }}>
+              <Stack direction="row" spacing={1} sx={{ flexWrap: "wrap", gap: 1, mb: variantError ? 1 : 0 }}>
                 {product.variants.map((variant) => (
                   <Button
                     key={variant.id}
                     variant={selectedVariantId === variant.id ? "contained" : "outlined"}
-                    onClick={() => setSelectedVariantId(variant.id)}
+                    onClick={() => {
+                      setSelectedVariantId(variant.id);
+                      setVariantError("");
+                    }}
                     sx={{
                       minWidth: 48,
                       borderRadius: 2,
@@ -182,6 +189,11 @@ export default function ProductDetailsPage() {
                   </Button>
                 ))}
               </Stack>
+              {variantError && (
+                <Typography sx={{ fontSize: 12, color: "#D92127", fontWeight: 600, mt: 1 }}>
+                  {variantError}
+                </Typography>
+              )}
             </Box>
 
             <Typography sx={{ fontSize: 13, fontWeight: 800, mb: 1.5 }}>Quantity</Typography>
@@ -207,7 +219,6 @@ export default function ProductDetailsPage() {
               size="large"
               startIcon={<ShoppingBagOutlinedIcon />}
               onClick={handleAddToCart}
-              disabled={!selectedVariant}
               sx={{ py: 1.6, borderRadius: 2, backgroundColor: "#D92127", fontWeight: 900, textTransform: "none", "&:hover": { backgroundColor: "#B91C1C" } }}
             >
               Add to cart · {formatPrice(product.price * quantity)}

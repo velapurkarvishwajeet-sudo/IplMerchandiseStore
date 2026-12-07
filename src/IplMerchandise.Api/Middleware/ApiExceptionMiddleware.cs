@@ -13,9 +13,13 @@ public sealed class ApiExceptionMiddleware(
         {
             await next(context);
         }
-        catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
+        catch (CosmosOperationCanceledException)
         {
-            logger.LogDebug("Request processing was cancelled by the caller.");
+            logger.LogDebug("Cosmos operation was cancelled.");
+        }
+        catch (OperationCanceledException)
+        {
+            logger.LogDebug("Request processing was cancelled.");
         }
         catch (Exception exception)
         {

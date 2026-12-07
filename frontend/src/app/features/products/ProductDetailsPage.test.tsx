@@ -84,6 +84,15 @@ function renderProductDetails() {
 }
 
 describe("ProductDetailsPage", () => {
+  it("shows an error when trying to add to cart without selecting a variant", async () => {
+    renderProductDetails();
+
+    fireEvent.click(screen.getByRole("button", { name: /Add to cart/ }));
+
+    expect(await screen.findByText("Please select a size")).toBeTruthy();
+    expect(mocks.addItem).not.toHaveBeenCalled();
+  });
+
   it("adds the selected variant and quantity to the cart", async () => {
     renderProductDetails();
 
@@ -105,6 +114,7 @@ describe("ProductDetailsPage", () => {
     variant.editionSize = 500;
     renderProductDetails();
 
+    fireEvent.click(screen.getByRole("button", { name: "S" }));
     fireEvent.click(screen.getByRole("button", { name: "Increase quantity" }));
     fireEvent.click(screen.getByRole("button", { name: /Add to cart/ }));
 
@@ -119,6 +129,7 @@ describe("ProductDetailsPage", () => {
     mocks.isAuthenticated = false;
     renderProductDetails();
 
+    fireEvent.click(screen.getByRole("button", { name: "L" }));
     fireEvent.click(screen.getByRole("button", { name: /Add to cart/ }));
 
     expect(screen.getByTestId("location").textContent).toBe(
