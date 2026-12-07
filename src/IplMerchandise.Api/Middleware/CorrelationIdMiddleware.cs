@@ -12,7 +12,7 @@ public sealed class CorrelationIdMiddleware(
     {
         var correlationId = Guid.NewGuid().ToString("N");
         context.TraceIdentifier = correlationId;
-        context.Response.Headers[HeaderName] = correlationId;
+
         context.Response.OnStarting(() =>
         {
             context.Response.Headers[HeaderName] = correlationId;
@@ -36,6 +36,7 @@ public sealed class CorrelationIdMiddleware(
         {
             var route = context.GetEndpoint()?.Metadata.GetMetadata<RouteEndpoint>()?.RoutePattern.RawText
                 ?? "unmatched";
+
             var statusCode = context.Response.StatusCode;
             var elapsedMilliseconds = stopwatch.Elapsed.TotalMilliseconds;
 
